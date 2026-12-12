@@ -508,6 +508,15 @@ public class MatchRepository : IMatchRepository
         return await TrySaveSettlementAsync(context, cancellationToken);
     }
 
+    public async Task<bool> HasMatchHistoryAsync(
+        ulong userId,
+        CancellationToken cancellationToken = default
+    )
+    {
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        return await context.MatchPlayers.AnyAsync(mp => mp.UserId == userId, cancellationToken);
+    }
+
     private static async Task<MatchSummary> ToSummaryAsync(
         AppDbContext context,
         MatchEntity match,
