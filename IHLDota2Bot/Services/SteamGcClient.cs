@@ -92,6 +92,10 @@ public sealed class SteamGcClient : ISteamGcClient
     // closed server doesn't strand a ghost lobby on the Dota GC.
     private volatile bool hasActiveLobby;
 
+    // Which Dota lobby id is ours right now, so late messages about a lobby this
+    // bot already finished with can't score or cancel the next game it hosts.
+    private readonly HostedLobbyTracker lobbyTracker = new();
+
     private volatile bool isRunning;
     private volatile bool isLoggedOn;
 
@@ -239,6 +243,7 @@ public sealed class SteamGcClient : ISteamGcClient
         hasActiveLobby = false;
         activeRoster = null;
         hostedAppLobbyId = null;
+        lobbyTracker.Retire();
     }
 
     private void ConnectAndPumpCallbacks()
@@ -292,6 +297,10 @@ public sealed class SteamGcClient : ISteamGcClient
     public async Task CreateLobbyAsync(CreateLobbyRequest req)
     {
         await gcReady.Task;
+
+        // Whatever lobby this bot hosted before is finished; anything the GC still
+        // sends about it must not be read as news about the lobby created below.
+        lobbyTracker.Retire();
 
         // Set the expected roster *before* sending — an SO snapshot for the
         // new lobby can arrive while we're still awaiting Discord I/O below.
@@ -526,14 +535,28 @@ public sealed class SteamGcClient : ISteamGcClient
             if (soMessage.type_id != LobbyTypeId)
                 return;
 
+            CSODOTALobby? lobby = null;
             if (soMessage.object_data is { Length: > 0 })
             {
                 using var ms = new MemoryStream(soMessage.object_data);
-                var lobby = Serializer.Deserialize<CSODOTALobby>(ms);
-                // Last chance to record a decisive result before the lobby is gone.
-                if (lobby != null)
-                    DetectMatchCompletion(lobby);
+                lobby = Serializer.Deserialize<CSODOTALobby>(ms);
             }
+
+            // A previous lobby being destroyed late says nothing about the current one.
+            if (!lobbyTracker.IsHosted(lobby?.lobby_id ?? 0))
+            {
+                logger.LogDebug(
+                    "[{Username}] Ignoring SO destroy for lobby {LobbyId}; hosted lobby is {Current}",
+                    username,
+                    lobby?.lobby_id,
+                    lobbyTracker.Current
+                );
+                return;
+            }
+
+            // Last chance to record a decisive result before the lobby is gone.
+            if (lobby != null)
+                DetectMatchCompletion(lobby);
 
             HandleLobbyGone("lobby SO destroyed");
         }
@@ -545,11 +568,39 @@ public sealed class SteamGcClient : ISteamGcClient
 
     private void ProcessCacheUnsubscribed(SteamGameCoordinator.MessageCallback callback)
     {
-        // CacheUnsubscribed means an SO cache we were subscribed to went away. It
-        // carries only the owner soid, which we don't need: if we still think we
-        // host a lobby, that cache was ours and the lobby is over.
+        // CacheUnsubscribed means an SO cache we were subscribed to went away. For a
+        // lobby cache the owner soid id is the lobby id. Only our current lobby's
+        // cache ending means the hosted lobby is over: a previous lobby's (arriving
+        // late) or a party/invite cache must not cancel the game in progress.
         if (!hasActiveLobby && hostedAppLobbyId is null)
             return;
+
+        ulong ownerId;
+        try
+        {
+            ownerId =
+                new ClientGCMsgProtobuf<CMsgSOCacheUnsubscribed>(callback.Message)
+                    .Body
+                    .owner_soid
+                    ?.id
+                ?? 0;
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "[{Username}] Failed to parse SO cache unsubscribe", username);
+            ownerId = 0;
+        }
+
+        if (!lobbyTracker.IsHosted(ownerId))
+        {
+            logger.LogDebug(
+                "[{Username}] Ignoring cache unsubscribe for {OwnerId}; hosted lobby is {Current}",
+                username,
+                ownerId,
+                lobbyTracker.Current
+            );
+            return;
+        }
 
         logger.LogInformation(
             "[{Username}] SO cache unsubscribed; treating hosted lobby as gone",
@@ -581,6 +632,7 @@ public sealed class SteamGcClient : ISteamGcClient
         activeRoster = null;
         hostedAppLobbyId = null;
         matchResultReported = true;
+        lobbyTracker.Retire();
 
         if (alreadyReported)
         {
@@ -619,6 +671,18 @@ public sealed class SteamGcClient : ISteamGcClient
         var lobby = Serializer.Deserialize<CSODOTALobby>(ms);
         if (lobby == null)
             return;
+
+        // A late snapshot of a lobby this bot already finished with (e.g. the last
+        // game's POSTGAME lobby) must not launch or score the lobby it hosts now.
+        if (!lobbyTracker.AcceptSnapshot(lobby.lobby_id))
+        {
+            logger.LogDebug(
+                "[{Username}] Ignoring snapshot of finished lobby {LobbyId}",
+                username,
+                lobby.lobby_id
+            );
+            return;
+        }
 
         hasActiveLobby = true;
 

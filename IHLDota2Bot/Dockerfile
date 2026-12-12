@@ -2,6 +2,10 @@
 
 # This stage is used when running from VS in fast mode (Default for Debug configuration)
 FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS base
+# Steam refresh tokens are stored here (mount a volume on it) so the bots don't redo
+# the password login, and trip Steam's login throttle, on every restart. Created up
+# front so the volume belongs to the non-root app user.
+RUN mkdir -p /home/app/.local/share/IHLDota2Bot && chown -R app:app /home/app/.local
 USER $APP_UID
 WORKDIR /app
 EXPOSE 8080
@@ -12,6 +16,7 @@ EXPOSE 8081
 FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
 ARG BUILD_CONFIGURATION=Release
 WORKDIR /src
+COPY ["Directory.Build.props", "./"]
 COPY ["IHLDota2Bot/IHLDota2Bot.csproj", "IHLDota2Bot/"]
 COPY ["IHLDota2Bot.Common/IHLDota2Bot.Common.csproj", "IHLDota2Bot.Common/"]
 COPY ["IHLDota2Bot.ServiceDefaults/IHLDota2Bot.ServiceDefaults.csproj", "IHLDota2Bot.ServiceDefaults/"]

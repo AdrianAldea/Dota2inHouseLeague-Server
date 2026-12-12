@@ -64,6 +64,7 @@ public static class ServiceCollectionExtensions
         var signingKey = new SymmetricSecurityKey(keyBytes);
         services.AddSingleton(new PlayerSigningKey(signingKey));
         services.AddSingleton<PlayerTokenService>();
+        services.AddSingleton<LobbyCredentials>();
         services.AddSingleton<OpenIdNonceStore>();
         services.AddHttpClient<SteamOpenIdService>();
 

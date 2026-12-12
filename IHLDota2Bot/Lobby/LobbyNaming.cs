@@ -1,14 +1,12 @@
 namespace IHLDota2Bot;
 
 /// <summary>
-/// Derives the Dota practice-lobby name/password from the app lobby id. The
-/// derivation is deterministic so both the launch path (<see cref="LobbyPoolManager"/>)
-/// and the player-facing <c>/me/match</c> endpoint agree on the credentials without
-/// having to persist them.
+/// Derives the public Dota practice-lobby name from the app lobby id. The password
+/// comes from <see cref="LobbyCredentials"/>, keyed with a server secret: a password
+/// equal to the name would let anyone browsing Dota lobbies join a league game.
 /// </summary>
 public static class LobbyNaming
 {
-    /// <summary>Lobby name and password share the same value.</summary>
     public static string For(string lobbyId)
     {
         ArgumentNullException.ThrowIfNull(lobbyId);

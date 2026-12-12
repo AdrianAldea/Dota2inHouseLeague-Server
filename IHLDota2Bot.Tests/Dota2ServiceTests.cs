@@ -360,6 +360,34 @@ public class Dota2ServiceTests
         Assert.True(result.Success);
     }
 
+    [Fact]
+    public async Task Unregister_PlayerWithMatchHistory_IsRefusedAndNotDeleted()
+    {
+        var playerRepo = new Mock<IPlayerRepository>();
+        var matchRepo = new Mock<IMatchRepository>();
+        matchRepo
+            .Setup(r =>
+                r.GetStaleInProgressMatchesAsync(
+                    It.IsAny<DateTime>(),
+                    It.IsAny<CancellationToken>()
+                )
+            )
+            .ReturnsAsync([]);
+        matchRepo
+            .Setup(r => r.HasMatchHistoryAsync(1, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(true);
+        var svc = CreateService(playerRepo: playerRepo.Object, matchRepo: matchRepo.Object);
+
+        var result = await svc.UnregisterPlayerAsync(1);
+
+        Assert.False(result.Success);
+        Assert.Equal(Dota2Service.PlayedPlayerCannotUnregisterMessage, result.Message);
+        playerRepo.Verify(
+            r => r.DeleteAsync(It.IsAny<ulong>(), It.IsAny<CancellationToken>()),
+            Times.Never
+        );
+    }
+
     // ── LinkSteamIdAsync ─────────────────────────────────────────────────────
 
     [Fact]

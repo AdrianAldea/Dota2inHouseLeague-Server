@@ -33,6 +33,46 @@ public class MatchFlowApiTests : IntegrationTestBase
         (await (await Client.PostAsync(path, content: null)).Content.ReadFromJsonAsync<T>())!;
 
     [Fact]
+    public async Task Unregister_AfterPlayingAMatch_IsRefusedCleanly_AndHistoryStays()
+    {
+        await RegisterAsync(1, "alice");
+        await RegisterAsync(2, "bob");
+        await PostJson<ChallengeOperationResponse>("/api/gamemanager/challenge/1/2");
+        var accept = await PostJson<ChallengeOperationResponse>(
+            "/api/gamemanager/challenge/accept/2"
+        );
+
+        // On SQL Server this used to be a 500: the delete hit the MatchPlayers FK.
+        var response = await Client.PostAsync("/api/gamemanager/unregister/1", content: null);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var result = (await response.Content.ReadFromJsonAsync<QueueOperationResponse>())!;
+        Assert.False(result.Success);
+        var match = await Client.GetFromJsonAsync<MatchSummary>(
+            $"/api/gamemanager/match/{accept.Match!.Id}"
+        );
+        Assert.Contains(match!.Players, p => p.UserId == 1);
+        Assert.Equal(
+            HttpStatusCode.OK,
+            (await Client.GetAsync("/api/gamemanager/stats/1")).StatusCode
+        );
+    }
+
+    [Fact]
+    public async Task Unregister_NeverPlayed_Succeeds()
+    {
+        await RegisterAsync(3, "carol");
+
+        var result = await PostJson<QueueOperationResponse>("/api/gamemanager/unregister/3");
+
+        Assert.True(result.Success);
+        Assert.Equal(
+            HttpStatusCode.NotFound,
+            (await Client.GetAsync("/api/gamemanager/stats/3")).StatusCode
+        );
+    }
+
+    [Fact]
     public async Task ChallengeAcceptReport_AppliesEloAndWinLoss()
     {
         await RegisterAsync(1, "alice");

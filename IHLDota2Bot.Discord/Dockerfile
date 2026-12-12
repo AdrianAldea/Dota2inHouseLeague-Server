@@ -12,7 +12,10 @@ EXPOSE 8081
 FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
 ARG BUILD_CONFIGURATION=Release
 WORKDIR /src
+COPY ["Directory.Build.props", "./"]
 COPY ["IHLDota2Bot.Discord/IHLDota2Bot.Discord.csproj", "IHLDota2Bot.Discord/"]
+COPY ["IHLDota2Bot.Common/IHLDota2Bot.Common.csproj", "IHLDota2Bot.Common/"]
+COPY ["IHLDota2Bot.ServiceDefaults/IHLDota2Bot.ServiceDefaults.csproj", "IHLDota2Bot.ServiceDefaults/"]
 RUN dotnet restore "./IHLDota2Bot.Discord/IHLDota2Bot.Discord.csproj"
 COPY . .
 WORKDIR "/src/IHLDota2Bot.Discord"

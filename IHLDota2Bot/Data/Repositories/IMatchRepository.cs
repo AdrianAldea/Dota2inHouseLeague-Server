@@ -96,6 +96,12 @@ public interface IMatchRepository
     /// Idempotent: calling on an already non-InProgress match is a no-op.
     /// </summary>
     Task<bool> CancelMatchAsync(Guid matchId, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Whether the player appears in any match (in progress, completed or cancelled).
+    /// Such a player can't be deleted: other players' match records point at them.
+    /// </summary>
+    Task<bool> HasMatchHistoryAsync(ulong userId, CancellationToken cancellationToken = default);
 }
 
 /// <summary>What a report/settle call did.</summary>

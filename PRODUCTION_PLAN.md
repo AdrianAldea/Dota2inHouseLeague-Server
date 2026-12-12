@@ -63,7 +63,8 @@ posture.
 - [x] Add opt-in fixed-window per-IP rate limiting on the player surface
       (`/api/auth/*` and the `me`-endpoints). Disabled by default
       (`PlayerRateLimit:PermitLimit = 0`); enable in production, e.g.
-      `PermitLimit = 60`, `WindowSeconds = 60`.
+      `PermitLimit = 120`, `WindowSeconds = 60` (the desktop client polls about
+      once a second, and buckets are per signed-in player).
 - [x] Integration tests: privileged routes 401 without key / work with key;
       public reads stay open; `me`-endpoints unaffected by the API key; rate
       limiter returns 429 past the limit and stays off by default.
@@ -74,7 +75,7 @@ posture.
 |---|---|
 | `GameManager:AdminApiKey` | long random string; same value in the Discord service (`SteamClient:ApiKey`) and pasted into the admin panel header |
 | `PlayerJwt:SigningKey` | long random string (token validity across restarts) |
-| `PlayerRateLimit:PermitLimit` | e.g. `60` per minute per IP |
+| `PlayerRateLimit:PermitLimit` | e.g. `120` per minute per player |
 | TLS | terminate at the edge (Cloudflare Tunnel already handled via forwarded headers) |
 | `Swagger:Enabled` | `false` on any publicly reachable instance |
 

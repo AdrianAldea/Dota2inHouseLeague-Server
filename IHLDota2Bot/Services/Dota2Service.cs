@@ -20,6 +20,10 @@ public class Dota2Service : IDota2Service
     private const string NotRegisteredMessage =
         "You are not registered. Use `!register <steamId>` first.";
 
+    internal const string PlayedPlayerCannotUnregisterMessage =
+        "You've played league matches, so your record stays in the league history "
+        + "and can't be deleted. Just stop queueing; an admin can ban the account if needed.";
+
     public Dota2Service(
         DiscordClient discordClient,
         LobbyPoolManager poolManager,
@@ -193,6 +197,18 @@ public class Dota2Service : IDota2Service
         CancellationToken cancellationToken = default
     )
     {
+        // Match records reference every player who took part (a foreign key the
+        // database enforces), so deleting someone who has played would fail and
+        // would erase part of other players' history. Keep the record instead.
+        if (await matchRepository.HasMatchHistoryAsync(userId, cancellationToken))
+        {
+            return new QueueOperationResponse
+            {
+                Success = false,
+                Message = PlayedPlayerCannotUnregisterMessage,
+            };
+        }
+
         var deleted = await playerRepository.DeleteAsync(userId, cancellationToken);
         if (!deleted)
         {

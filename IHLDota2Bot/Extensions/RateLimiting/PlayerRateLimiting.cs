@@ -1,4 +1,5 @@
 using System.Threading.RateLimiting;
+using IHLDota2Bot.Auth;
 using IHLDota2Bot.Configuration;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.Extensions.Options;
@@ -7,8 +8,10 @@ namespace IHLDota2Bot.Extensions.RateLimiting;
 
 /// <summary>
 /// The "player" rate-limit policy applied to the internet-facing player surface
-/// (<c>/api/auth/*</c> and the me-endpoints): a fixed window per client IP, bound
-/// from <see cref="PlayerRateLimitOptions"/>. When no limit is configured the policy
+/// (<c>/api/auth/*</c> and the me-endpoints): a fixed window per signed-in player
+/// (per client IP before sign-in), bound from <see cref="PlayerRateLimitOptions"/>.
+/// The desktop client polls two me-endpoints every 2 seconds (60 requests a minute),
+/// so a limit needs headroom above that: 120 per 60 s suits production. When no limit is configured the policy
 /// resolves to a no-op limiter, so the pipeline shape is identical in dev and prod
 /// and turning the limit on is purely a configuration change.
 /// </summary>
@@ -39,10 +42,14 @@ public static class PlayerRateLimiting
                     if (options.PermitLimit <= 0)
                         return RateLimitPartition.GetNoLimiter("disabled");
 
-                    // Partition per client IP so one abusive client can't starve the
-                    // rest. Behind the edge proxy the connection IP is the tunnel's,
-                    // which degrades to a shared bucket — still a functional brake.
-                    var key = context.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+                    // One bucket per signed-in player (authorization already resolved
+                    // their JWT), so players sharing a NAT, or all players behind one
+                    // proxy, don't share a budget. Anonymous calls (the Steam login
+                    // flow) fall back to the client IP, which is the player's real
+                    // address when the proxy is trusted (see ForwardedHeaders).
+                    var key = context.User.FindFirst(PlayerClaims.Subject)?.Value is { } subject
+                        ? $"player:{subject}"
+                        : $"ip:{context.Connection.RemoteIpAddress}";
                     return RateLimitPartition.GetFixedWindowLimiter(
                         key,
                         _ => new FixedWindowRateLimiterOptions

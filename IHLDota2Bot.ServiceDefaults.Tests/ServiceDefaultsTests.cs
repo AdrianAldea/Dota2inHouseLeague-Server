@@ -130,6 +130,28 @@ public class ServiceDefaultsTests
         Assert.DoesNotContain("/alive", routePaths);
     }
 
+    [Fact]
+    public void MapDefaultEndpoints_ProductionWithExposeOptIn_RegistersRoutes()
+    {
+        var builder = WebApplication.CreateBuilder();
+        builder.Environment.EnvironmentName = Environments.Production;
+        builder.Configuration["HealthChecks:Expose"] = "true";
+        builder.AddServiceDefaults();
+
+        var app = builder.Build();
+        app.MapDefaultEndpoints();
+
+        var routeBuilder = (Microsoft.AspNetCore.Routing.IEndpointRouteBuilder)app;
+        var routePaths = routeBuilder
+            .DataSources.SelectMany(s => s.Endpoints)
+            .OfType<Microsoft.AspNetCore.Routing.RouteEndpoint>()
+            .Select(e => e.RoutePattern.RawText)
+            .ToList();
+
+        Assert.Contains("/health", routePaths);
+        Assert.Contains("/alive", routePaths);
+    }
+
     // ── Functional: OTel logging options ─────────────────────────────────────
 
     [Fact]

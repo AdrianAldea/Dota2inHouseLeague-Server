@@ -24,14 +24,31 @@ namespace IHLDota2Bot.IntegrationTests.TestSupport;
 /// the developer's user-secrets or environment contain (the TestServer runs in
 /// Development and would otherwise load them).
 ///
+/// <para>Set the <c>IHL_TEST_SQLSERVER</c> environment variable to a SQL Server
+/// connection string (no database name) to run against a real SQL Server instead:
+/// each factory then migrates its own throwaway database and drops it on dispose.
+/// That covers what the in-memory store can't (migrations, the Status concurrency
+/// token, provider-specific SQL).</para>
+///
 /// <para><see cref="Dota2Service"/> is only an assembly marker for the entry point
 /// (the app's top-level <c>Program</c> is internal); the factory never instantiates it.</para>
 /// </summary>
-public sealed class ApiFactory : WebApplicationFactory<Dota2Service>
+public class ApiFactory : WebApplicationFactory<Dota2Service>
 {
     // Private root → each ApiFactory instance gets its own isolated database, so
     // tests running against separate factories never see each other's data.
     private readonly InMemoryDatabaseRoot dbRoot = new();
+
+    private static readonly string? SqlServer = Environment.GetEnvironmentVariable(
+        "IHL_TEST_SQLSERVER"
+    );
+    private readonly string sqlDatabase = $"ihl_itest_{Guid.NewGuid():N}";
+
+    /// <summary>Extra settings for a derived factory (e.g. short league timeouts).</summary>
+    protected virtual void ConfigureSettings(IWebHostBuilder builder) { }
+
+    /// <summary>Extra service overrides for a derived factory, applied last.</summary>
+    protected virtual void ConfigureTestServices(IServiceCollection services) { }
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
@@ -69,8 +86,12 @@ public sealed class ApiFactory : WebApplicationFactory<Dota2Service>
             }
 
             services.AddDbContextFactory<AppDbContext>(o =>
-                o.UseInMemoryDatabase("ihl-itests", dbRoot)
-            );
+            {
+                if (SqlServer is { Length: > 0 })
+                    o.UseSqlServer(SqlServerConnectionString);
+                else
+                    o.UseInMemoryDatabase("ihl-itests", dbRoot);
+            });
 
             // Re-point the Discord webhook client at a benign local address with a
             // 200-stub primary handler (last registration wins for both).
@@ -80,6 +101,36 @@ public sealed class ApiFactory : WebApplicationFactory<Dota2Service>
                     c => c.BaseAddress = new Uri("http://localhost/")
                 )
                 .ConfigurePrimaryHttpMessageHandler(() => new StubOkHandler());
+
+            ConfigureTestServices(services);
         });
+
+        ConfigureSettings(builder);
+    }
+
+    private string SqlServerConnectionString =>
+        new Microsoft.Data.SqlClient.SqlConnectionStringBuilder(SqlServer)
+        {
+            InitialCatalog = sqlDatabase,
+        }.ConnectionString;
+
+    public override async ValueTask DisposeAsync()
+    {
+        if (SqlServer is { Length: > 0 })
+        {
+            try
+            {
+                var contexts = Services.GetRequiredService<IDbContextFactory<AppDbContext>>();
+                await using var db = await contexts.CreateDbContextAsync();
+                await db.Database.EnsureDeletedAsync();
+            }
+            catch (ObjectDisposedException)
+            {
+                // The host never started; there is no database to drop.
+            }
+        }
+
+        await base.DisposeAsync();
+        GC.SuppressFinalize(this);
     }
 }

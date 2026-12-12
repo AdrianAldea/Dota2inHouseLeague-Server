@@ -6,6 +6,7 @@ using System.Security.Claims;
 using IHLDota2Bot.Auth;
 using IHLDota2Bot.Common.DTOs;
 using IHLDota2Bot.Configuration;
+using IHLDota2Bot.Data.Entities;
 using IHLDota2Bot.Data.Repositories;
 using IHLDota2Bot.IntegrationTests.TestSupport;
 using Microsoft.Extensions.DependencyInjection;
@@ -58,6 +59,7 @@ public class MeMatchEndpointTests : IAsyncLifetime
     {
         const ulong me = 7002;
         const string lobbyId = "abcdef1234567890";
+        await RegisterAsync(me, 7003);
         var matches = factory.Services.GetRequiredService<IMatchRepository>();
         await matches.CreateMatchAsync(
             lobbyId,
@@ -72,15 +74,19 @@ public class MeMatchEndpointTests : IAsyncLifetime
         Assert.Equal(lobbyId, body.Match.LobbyId);
         Assert.Equal(MatchStatus.InProgress, body.Match.Status);
         Assert.Contains(body.Match.Players, p => p.UserId == me && p.Team == MatchTeam.Radiant);
-        // Credentials derive from the first 8 chars of the lobby id (LobbyNaming).
+        // The name derives from the first 8 chars of the lobby id; the password is
+        // keyed with a server secret, so it can't be guessed from the public name.
         Assert.Equal("Dota2IHL-abcdef12", body.LobbyName);
-        Assert.Equal(body.LobbyName, body.LobbyPassword);
+        var credentials = factory.Services.GetRequiredService<LobbyCredentials>();
+        Assert.Equal(credentials.PasswordFor(lobbyId), body.LobbyPassword);
+        Assert.NotEqual(body.LobbyName, body.LobbyPassword);
     }
 
     [Fact]
     public async Task MeMatch_MatchWithoutLobby_ReturnsNullCredentials()
     {
         const ulong me = 7004;
+        await RegisterAsync(me);
         var matches = factory.Services.GetRequiredService<IMatchRepository>();
         await matches.CreateMatchAsync(lobbyId: null, [(me, MatchTeam.Dire)]);
 
@@ -91,6 +97,23 @@ public class MeMatchEndpointTests : IAsyncLifetime
         Assert.NotNull(body);
         Assert.Null(body.LobbyName);
         Assert.Null(body.LobbyPassword);
+    }
+
+    /// <summary>Match rows reference players (a foreign key SQL Server enforces).</summary>
+    private async Task RegisterAsync(params ulong[] userIds)
+    {
+        var players = factory.Services.GetRequiredService<IPlayerRepository>();
+        foreach (var id in userIds)
+        {
+            await players.UpsertAsync(
+                new PlayerEntity
+                {
+                    UserId = id,
+                    Username = $"player{id}",
+                    SteamId = (76561198000000000 + id).ToString(),
+                }
+            );
+        }
     }
 
     private async Task<HttpResponseMessage> SendAsMeAsync(ulong userId)

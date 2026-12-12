@@ -25,6 +25,7 @@ public class LobbyPoolManager : IHostedService
     private readonly SteamOptions steamOptions;
     private readonly LeagueOptions leagueOptions;
     private readonly TimeProvider timeProvider;
+    private readonly LobbyCredentials lobbyCredentials;
     private readonly Dictionary<string, LobbySession> activeSessions = new();
 
     // Lobbies everyone readied that don't have a Steam bot yet: waiting for one
@@ -54,7 +55,8 @@ public class LobbyPoolManager : IHostedService
         IOptions<SteamOptions> steamOptions,
         IOptions<LeagueOptions> leagueOptions,
         TimeProvider timeProvider,
-        ILogger<LobbyPoolManager> logger
+        ILogger<LobbyPoolManager> logger,
+        LobbyCredentials? lobbyCredentials = null
     )
     {
         ArgumentNullException.ThrowIfNull(accountPool);
@@ -80,6 +82,7 @@ public class LobbyPoolManager : IHostedService
         this.leagueOptions = leagueOptions.Value;
         this.timeProvider = timeProvider;
         this.logger = logger;
+        this.lobbyCredentials = lobbyCredentials ?? LobbyCredentials.Ephemeral();
 
         // Expose live queue depth to the observable gauge (snapshotted under the
         // queue's lock via GetStats).
@@ -515,8 +518,8 @@ public class LobbyPoolManager : IHostedService
             // pool account, so multiple concurrent lobbies can co-exist on distinct bots.
             // Name/password are derived from the lobby id (LobbyNaming) so the
             // player-facing /me/match endpoint can reproduce them without persistence.
-            var lobbyName = LobbyNaming.For(lobby.Id);
-            var lobbyPassword = LobbyNaming.For(lobby.Id);
+            var lobbyName = lobbyCredentials.NameFor(lobby.Id);
+            var lobbyPassword = lobbyCredentials.PasswordFor(lobby.Id);
 
             // IsUsableBot vetted this client when the account was reserved, but it
             // can drop off Steam in between. Without a client there is no Dota lobby,
@@ -1075,6 +1078,13 @@ public class LobbyPoolManager : IHostedService
         // (they only self-detach when their own event fires).
         session.DetachGcHandlers?.Invoke();
 
+        // The match is over for the league, but the bot is still in the Dota lobby
+        // (POSTGAME, or still running when players reported early). Leave it while
+        // the account is still reserved: otherwise the bot's next game would be
+        // created while it still sits in this lobby. No-op if it already left
+        // (admin destroy, or the GC destroyed the lobby).
+        await LeaveBotLobbyAsync(session);
+
         // Each cleanup step is wrapped independently so a failure in step N
         // doesn't strand steps N+1..end. The previous form was sequential
         // awaits — a throw in ReleaseAccountAsync would leave the lobby
@@ -1130,6 +1140,25 @@ public class LobbyPoolManager : IHostedService
         catch (Exception ex)
         {
             logger.LogError(ex, "NotifyGameFinishedAsync: launching a waiting lobby failed");
+        }
+    }
+
+    private async Task LeaveBotLobbyAsync(LobbySession session)
+    {
+        try
+        {
+            var account = accountPool.GetAccountById(session.AccountId);
+            if (account != null && steamGcPool.GetByUsername(account.Username) is { } botClient)
+                await botClient.LeaveActiveLobbyAsync();
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(
+                ex,
+                "Failed to leave the Dota lobby for {LobbyId} (account {AccountId})",
+                session.LobbyId,
+                session.AccountId
+            );
         }
     }
 
