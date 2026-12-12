@@ -34,6 +34,7 @@ public class LobbyPoolManagerLaunchRollbackTests
         // A pool client that is logged on but fails to stand up the Dota lobby.
         var gcClient = new Mock<ISteamGcClient>();
         gcClient.SetupGet(c => c.IsLoggedOn).Returns(true);
+        gcClient.SetupGet(c => c.GcReady).Returns(Task.CompletedTask);
         gcClient
             .Setup(c => c.CreateLobbyAsync(It.IsAny<CreateLobbyRequest>()))
             .ThrowsAsync(new InvalidOperationException("GC unavailable"));
@@ -126,6 +127,8 @@ public class LobbyPoolManagerLaunchRollbackTests
             gcPool,
             new GameMetrics(),
             Options.Create(new SteamOptions()),
+            Options.Create(new LeagueOptions()),
+            TimeProvider.System,
             Mock.Of<ILogger<LobbyPoolManager>>()
         );
     }

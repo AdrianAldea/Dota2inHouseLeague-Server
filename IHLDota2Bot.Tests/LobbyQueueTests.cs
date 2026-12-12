@@ -178,16 +178,17 @@ public class LobbyQueueTests
     {
         var queue = CreateQueue();
         var ids = await FillAsync(queue, Capacity);
-        var lobbyReadyCount = 0;
-        queue.LobbyReady += (_, _) => lobbyReadyCount++;
+        var readyLobbies = new List<Lobby>();
+        queue.LobbyReady += (_, e) => readyLobbies.Add(e.Lobby);
 
         foreach (var id in ids)
         {
             await queue.MarkPlayerReadyAsync(id);
         }
 
-        Assert.Equal(1, lobbyReadyCount);
-        Assert.Equal(LobbyState.Ready, queue.GetCurrentLobby().State);
+        var ready = Assert.Single(readyLobbies);
+        Assert.Equal(LobbyState.Ready, ready.State);
+        Assert.Equal(Capacity, ready.Players.Count);
     }
 
     [Fact]
@@ -237,6 +238,7 @@ public class LobbyQueueTests
     {
         var queue = CreateQueue();
         await FillAsync(queue, Capacity);
+        var lobbyId = queue.GetCurrentLobby().Id;
         var raised = false;
         queue.LobbyReady += (_, _) => raised = true;
 
@@ -244,8 +246,9 @@ public class LobbyQueueTests
 
         Assert.True(result.Success);
         Assert.True(raised);
-        Assert.All(queue.GetCurrentLobby().Players, p => Assert.True(p.IsReady));
-        Assert.Equal(LobbyState.Ready, queue.GetCurrentLobby().State);
+        var forced = queue.GetLobbyById(lobbyId)!;
+        Assert.All(forced.Players, p => Assert.True(p.IsReady));
+        Assert.Equal(LobbyState.Ready, forced.State);
     }
 
     [Fact]
@@ -349,5 +352,207 @@ public class LobbyQueueTests
         Assert.Equal(1, stats.CurrentLobbyPlayerCount);
         Assert.Equal(0, stats.WaitingPlayers); // the only player is in the current lobby
         Assert.True(stats.TotalLobbiesCreated >= 1);
+    }
+
+    // ── Regression: players can queue while a lobby launches / its match runs ──
+
+    /// <summary>Fills the open lobby and readies everyone, returning the locked lobby.</summary>
+    private static async Task<Lobby> FillAndReadyAsync(LobbyQueue queue, ulong firstId = 1)
+    {
+        Lobby? locked = null;
+        void OnReady(object? _, LobbyReadyEventArgs e) => locked = e.Lobby;
+        queue.LobbyReady += OnReady;
+        for (var i = 0UL; i < Capacity; i++)
+            await queue.JoinQueueAsync(firstId + i, $"user{firstId + i}", $"steam-{firstId + i}");
+        for (var i = 0UL; i < Capacity; i++)
+            await queue.MarkPlayerReadyAsync(firstId + i);
+        queue.LobbyReady -= OnReady;
+        return locked ?? throw new InvalidOperationException("lobby never readied");
+    }
+
+    [Fact]
+    public async Task JoinQueue_WhileReadiedLobbyIsLaunching_JoinsAFreshLobby()
+    {
+        var queue = CreateQueue();
+        var created = new List<Lobby>();
+        queue.LobbyCreated += (_, e) => created.Add(e.Lobby);
+
+        var launching = await FillAndReadyAsync(queue);
+        var join = await queue.JoinQueueAsync(100, "latecomer", "steam-100");
+
+        Assert.True(join.Success, join.Message);
+        var open = queue.GetCurrentLobby();
+        Assert.NotEqual(launching.Id, open.Id);
+        Assert.Equal(LobbyState.Waiting, open.State);
+        Assert.Equal(100UL, Assert.Single(open.Players).UserId);
+        Assert.Equal(open.Id, Assert.Single(created).Id); // the channel hears the queue reopened
+        Assert.Equal(Capacity, launching.Players.Count); // the match roster is untouched
+    }
+
+    [Fact]
+    public async Task ForceLobbyReady_OpensAFreshLobbyForNewPlayers()
+    {
+        var queue = CreateQueue();
+        await queue.JoinQueueAsync(1, "alice", "steam-1");
+        var forcedId = queue.GetCurrentLobby().Id;
+
+        await queue.ForceLobbyReadyAsync();
+        var join = await queue.JoinQueueAsync(2, "bob", "steam-2");
+
+        Assert.True(join.Success, join.Message);
+        Assert.NotEqual(forcedId, queue.GetCurrentLobby().Id);
+        Assert.Equal(LobbyState.Ready, queue.GetLobbyById(forcedId)!.State);
+    }
+
+    [Fact]
+    public async Task JoinQueue_PlayerAlreadyInLaunchingLobby_IsRejected()
+    {
+        var queue = CreateQueue();
+        var launching = await FillAndReadyAsync(queue);
+
+        var again = await queue.JoinQueueAsync(1, "user1", "steam-1");
+
+        Assert.False(again.Success);
+        Assert.Contains("already in lobby", again.Message);
+        Assert.Empty(queue.GetCurrentLobby().Players);
+        Assert.Contains(launching.Players, p => p.UserId == 1);
+    }
+
+    [Fact]
+    public async Task LeaveAndUnready_WhileLobbyIsLaunching_AreRefused()
+    {
+        // Leaving a locked lobby would free the player to join the next lobby while
+        // still on this match's roster.
+        var queue = CreateQueue();
+        var launching = await FillAndReadyAsync(queue);
+
+        var leave = await queue.LeaveQueueAsync(1);
+        var unready = await queue.MarkPlayerUnreadyAsync(1);
+
+        Assert.False(leave.Success);
+        Assert.False(unready.Success);
+        Assert.Contains(launching.Players, p => p.UserId == 1);
+        Assert.Equal(
+            launching.Id,
+            queue.GetRegisteredPlayers().Single(p => p.UserId == 1).CurrentLobbyId
+        );
+    }
+
+    [Fact]
+    public async Task MarkReady_LastPlayer_PlayerReadyEventCarriesTheReadiedLobby()
+    {
+        // The broadcast for the last !ready must count the lobby that readied, not
+        // the fresh one that replaced it.
+        var queue = CreateQueue();
+        var ids = await FillAsync(queue, Capacity);
+        var events = new List<PlayerReadyEventArgs>();
+        queue.PlayerReady += (_, e) => events.Add(e);
+
+        foreach (var id in ids)
+            await queue.MarkPlayerReadyAsync(id);
+
+        var last = events[^1];
+        Assert.Equal(Capacity, last.Lobby.ReadyCount);
+        Assert.Equal(Capacity, last.Lobby.TotalCount);
+    }
+
+    [Fact]
+    public async Task GetPlayerQueueState_PlayerInLaunchingLobby_StillReportsInQueue()
+    {
+        var queue = CreateQueue();
+        await FillAndReadyAsync(queue);
+
+        var state = queue.GetPlayerQueueState(1);
+
+        Assert.True(state.InQueue);
+        Assert.True(state.IsReady);
+        Assert.False(queue.GetPlayerQueueState(999).InQueue);
+    }
+
+    // ── Regression: the next lobby only contains players who joined it ──────
+
+    [Fact]
+    public async Task FinishLobby_NextLobbyDoesNotPullInLeaversOrTheFinishedMatch()
+    {
+        var queue = CreateQueue();
+        await queue.JoinQueueAsync(50, "leaver", "steam-50");
+        await queue.LeaveQueueAsync(50);
+        var match = await FillAndReadyAsync(queue);
+
+        await queue.FinishLobbyAsync(match.Id);
+
+        Assert.Empty(queue.GetCurrentLobby().Players);
+        Assert.All(queue.GetRegisteredPlayers(), p => Assert.Null(p.CurrentLobbyId));
+        Assert.Equal(LobbyState.Finished, queue.GetLobbyById(match.Id)!.State);
+    }
+
+    [Fact]
+    public async Task FinishLobby_OfTheOpenLobby_OpensAnEmptyLobbyWithoutLeavers()
+    {
+        // Same bug through the path where the lobby being finished is still the open one
+        // (e.g. an admin finishing it): the replacement used to be auto-filled.
+        var queue = CreateQueue();
+        await queue.JoinQueueAsync(50, "leaver", "steam-50");
+        await queue.LeaveQueueAsync(50);
+        await queue.JoinQueueAsync(60, "kicked", "steam-60");
+        await queue.KickFromLobbyAsync(60);
+        await queue.JoinQueueAsync(1, "alice", "steam-1");
+        var openId = queue.GetCurrentLobby().Id;
+        var fullEvents = 0;
+        queue.LobbyFull += (_, _) => fullEvents++;
+
+        await queue.FinishLobbyAsync(openId);
+
+        Assert.NotEqual(openId, queue.GetCurrentLobby().Id);
+        Assert.Empty(queue.GetCurrentLobby().Players);
+        Assert.Equal(0, fullEvents);
+    }
+
+    [Fact]
+    public async Task FinishLobby_KeepsPlayersWhoJoinedTheNextLobbyDuringTheMatch()
+    {
+        var queue = CreateQueue();
+        var match = await FillAndReadyAsync(queue);
+        await queue.JoinQueueAsync(100, "latecomer", "steam-100");
+        var openId = queue.GetCurrentLobby().Id;
+
+        await queue.FinishLobbyAsync(match.Id);
+
+        Assert.Equal(openId, queue.GetCurrentLobby().Id);
+        Assert.Equal(100UL, Assert.Single(queue.GetCurrentLobby().Players).UserId);
+        Assert.True((await queue.JoinQueueAsync(1, "user1", "steam-1")).Success);
+    }
+
+    [Fact]
+    public async Task FinishLobby_Twice_RaisesFinishedOnce()
+    {
+        var queue = CreateQueue();
+        var match = await FillAndReadyAsync(queue);
+        var finished = 0;
+        queue.LobbyFinished += (_, _) => finished++;
+
+        await queue.FinishLobbyAsync(match.Id);
+        await queue.FinishLobbyAsync(match.Id);
+
+        Assert.Equal(1, finished);
+    }
+
+    // ── Recovery: a lobby that will never launch releases its players ────────
+
+    [Fact]
+    public async Task DisbandLobby_ReleasesPlayersSoTheyCanQueueAgain()
+    {
+        var queue = CreateQueue();
+        var stuck = await FillAndReadyAsync(queue);
+        var finishedRaised = false;
+        queue.LobbyFinished += (_, _) => finishedRaised = true;
+
+        Assert.True(queue.DisbandLobby(stuck.Id));
+
+        Assert.Equal(LobbyState.Finished, queue.GetLobbyById(stuck.Id)!.State);
+        Assert.All(queue.GetRegisteredPlayers(), p => Assert.Null(p.CurrentLobbyId));
+        Assert.True((await queue.JoinQueueAsync(1, "user1", "steam-1")).Success);
+        Assert.False(finishedRaised); // caller announces the reason
+        Assert.False(queue.DisbandLobby(stuck.Id)); // idempotent
     }
 }

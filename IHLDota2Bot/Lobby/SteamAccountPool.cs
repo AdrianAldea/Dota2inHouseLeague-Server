@@ -47,12 +47,19 @@ public class SteamAccountPool
         return Task.CompletedTask;
     }
 
-    public Task<SteamAccount?> GetAvailableAccountAsync()
+    /// <summary>
+    /// Reserves (marks InUse) the first Ready account, optionally restricted to those
+    /// <paramref name="isUsable"/> accepts — e.g. only accounts whose Steam bot is
+    /// logged on. Returns null when none qualifies.
+    /// </summary>
+    public Task<SteamAccount?> GetAvailableAccountAsync(Func<SteamAccount, bool>? isUsable = null)
     {
         SteamAccount? available;
         lock (lockObject)
         {
-            available = accounts.FirstOrDefault(a => a.State == AccountState.Ready);
+            available = accounts.FirstOrDefault(a =>
+                a.State == AccountState.Ready && (isUsable == null || isUsable(a))
+            );
             if (available != null)
             {
                 available.State = AccountState.InUse;

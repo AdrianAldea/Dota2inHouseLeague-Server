@@ -10,6 +10,7 @@ using IHLDota2Bot.Services;
 using IHLDota2Bot.Telemetry;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Tokens;
 using OpenTelemetry.Metrics;
@@ -134,6 +135,8 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<GameMetrics>();
         services.AddOpenTelemetry().WithMetrics(metrics => metrics.AddMeter(GameMetrics.MeterName));
 
+        // Lobby launch/start timeouts read the clock through TimeProvider so tests can drive it.
+        services.TryAddSingleton(TimeProvider.System);
         services.AddSingleton<DiscordClient>();
         services.AddSingleton<SteamAccountPool>();
         services.AddSingleton<LobbyQueue>();
