@@ -14,4 +14,32 @@ public class LeagueOptions
     /// testing); set <c>League:PlayersPerLobby</c> to 10 for a full 5v5 match.
     /// </summary>
     public int PlayersPerLobby { get; set; } = LeagueConstants.PlayersPerLobby;
+
+    /// <summary>
+    /// How long a lobby whose players all readied may wait for a working Steam bot
+    /// (all bots busy or offline, or launches failing and being retried) before it
+    /// is cancelled and its players are released to queue again.
+    /// Config: <c>League:BotWaitTimeout</c> as <c>hh:mm:ss</c>.
+    /// </summary>
+    public TimeSpan BotWaitTimeout { get; set; } = TimeSpan.FromMinutes(15);
+
+    /// <summary>
+    /// How long players have, once the Dota lobby is created and invites are sent,
+    /// to take their slots so the game launches. After that the lobby is cancelled
+    /// (no rating change), the bot is released and the players can queue again.
+    /// Config: <c>League:LobbyStartTimeout</c>.
+    /// </summary>
+    public TimeSpan LobbyStartTimeout { get; set; } = TimeSpan.FromMinutes(10);
+
+    /// <summary>
+    /// Wait before retrying a launch that failed (database or Steam error).
+    /// Config: <c>League:LaunchRetryDelay</c>.
+    /// </summary>
+    public TimeSpan LaunchRetryDelay { get; set; } = TimeSpan.FromSeconds(30);
+
+    /// <summary>
+    /// How often waiting and starting lobbies are checked for a free bot or a
+    /// timeout. Config: <c>League:LobbySweepInterval</c>.
+    /// </summary>
+    public TimeSpan LobbySweepInterval { get; set; } = TimeSpan.FromSeconds(15);
 }

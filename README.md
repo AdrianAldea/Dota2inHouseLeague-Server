@@ -168,6 +168,11 @@ dotnet user-secrets set "SteamAuth:PublicBaseUrl" "https://ihl.example.com"
 
 Optional tuning (safe defaults, no secret): `League:PlayersPerLobby` controls how
 many players fill a lobby (default `2` for testing; set to `10` for full 5v5).
+Launch recovery, as `hh:mm:ss`: `League:BotWaitTimeout` (default `00:15:00`) is how
+long a readied lobby waits for a free, logged-on Steam bot before it is cancelled and
+its players released; `League:LobbyStartTimeout` (default `00:10:00`) is how long
+players have to take their slots in the Dota lobby before it is cancelled;
+`League:LaunchRetryDelay` (default `00:00:30`) spaces out retries after a failed launch.
 
 #### 3. Backend Setup
 
