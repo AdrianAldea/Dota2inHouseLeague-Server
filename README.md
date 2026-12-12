@@ -136,11 +136,12 @@ dotnet user-secrets set "SteamClient:ApiKey" "a_long_random_string"
 **Player authentication (`IHLDota2Bot`)**
 
 Players sign in through Steam from the desktop client; the backend issues a signed
-JWT for the session. Set a stable signing key so tokens survive a server restart:
+JWT for the session. Set a stable signing key so tokens survive a server restart.
+It must be at least 32 characters (the server refuses to start otherwise):
 
 ```bash
 cd IHLDota2Bot
-dotnet user-secrets set "PlayerJwt:SigningKey" "another_long_random_string"
+dotnet user-secrets set "PlayerJwt:SigningKey" "$(openssl rand -hex 32)"
 ```
 
 The equivalent environment variables use `__` as the section separator, e.g.
