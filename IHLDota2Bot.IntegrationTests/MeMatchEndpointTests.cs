@@ -74,9 +74,12 @@ public class MeMatchEndpointTests : IAsyncLifetime
         Assert.Equal(lobbyId, body.Match.LobbyId);
         Assert.Equal(MatchStatus.InProgress, body.Match.Status);
         Assert.Contains(body.Match.Players, p => p.UserId == me && p.Team == MatchTeam.Radiant);
-        // Credentials derive from the first 8 chars of the lobby id (LobbyNaming).
+        // The name derives from the first 8 chars of the lobby id; the password is
+        // keyed with a server secret, so it can't be guessed from the public name.
         Assert.Equal("Dota2IHL-abcdef12", body.LobbyName);
-        Assert.Equal(body.LobbyName, body.LobbyPassword);
+        var credentials = factory.Services.GetRequiredService<LobbyCredentials>();
+        Assert.Equal(credentials.PasswordFor(lobbyId), body.LobbyPassword);
+        Assert.NotEqual(body.LobbyName, body.LobbyPassword);
     }
 
     [Fact]

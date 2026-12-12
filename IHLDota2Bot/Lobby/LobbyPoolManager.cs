@@ -25,6 +25,7 @@ public class LobbyPoolManager : IHostedService
     private readonly SteamOptions steamOptions;
     private readonly LeagueOptions leagueOptions;
     private readonly TimeProvider timeProvider;
+    private readonly LobbyCredentials lobbyCredentials;
     private readonly Dictionary<string, LobbySession> activeSessions = new();
 
     // Lobbies everyone readied that don't have a Steam bot yet: waiting for one
@@ -54,7 +55,8 @@ public class LobbyPoolManager : IHostedService
         IOptions<SteamOptions> steamOptions,
         IOptions<LeagueOptions> leagueOptions,
         TimeProvider timeProvider,
-        ILogger<LobbyPoolManager> logger
+        ILogger<LobbyPoolManager> logger,
+        LobbyCredentials? lobbyCredentials = null
     )
     {
         ArgumentNullException.ThrowIfNull(accountPool);
@@ -80,6 +82,7 @@ public class LobbyPoolManager : IHostedService
         this.leagueOptions = leagueOptions.Value;
         this.timeProvider = timeProvider;
         this.logger = logger;
+        this.lobbyCredentials = lobbyCredentials ?? LobbyCredentials.Ephemeral();
 
         // Expose live queue depth to the observable gauge (snapshotted under the
         // queue's lock via GetStats).
@@ -515,8 +518,8 @@ public class LobbyPoolManager : IHostedService
             // pool account, so multiple concurrent lobbies can co-exist on distinct bots.
             // Name/password are derived from the lobby id (LobbyNaming) so the
             // player-facing /me/match endpoint can reproduce them without persistence.
-            var lobbyName = LobbyNaming.For(lobby.Id);
-            var lobbyPassword = LobbyNaming.For(lobby.Id);
+            var lobbyName = lobbyCredentials.NameFor(lobby.Id);
+            var lobbyPassword = lobbyCredentials.PasswordFor(lobby.Id);
 
             // IsUsableBot vetted this client when the account was reserved, but it
             // can drop off Steam in between. Without a client there is no Dota lobby,

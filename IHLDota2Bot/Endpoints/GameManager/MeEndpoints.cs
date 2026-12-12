@@ -129,6 +129,7 @@ public static class MeEndpoints
             (
                 ClaimsPrincipal user,
                 IDota2Service svc,
+                LobbyCredentials lobbies,
                 ILogger<Dota2Service> log,
                 CancellationToken ct
             ) =>
@@ -141,14 +142,12 @@ public static class MeEndpoints
                         if (match is null)
                             return null;
 
-                        var credentials = match.LobbyId is { Length: > 0 } lobbyId
-                            ? LobbyNaming.For(lobbyId)
-                            : null;
+                        var lobbyId = match.LobbyId is { Length: > 0 } id ? id : null;
                         return new CurrentMatchResponse
                         {
                             Match = match,
-                            LobbyName = credentials,
-                            LobbyPassword = credentials,
+                            LobbyName = lobbyId is null ? null : lobbies.NameFor(lobbyId),
+                            LobbyPassword = lobbyId is null ? null : lobbies.PasswordFor(lobbyId),
                         };
                     }
                 )

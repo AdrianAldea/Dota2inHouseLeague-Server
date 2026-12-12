@@ -291,6 +291,7 @@ public class LeagueNightSimulationTests : IAsyncLifetime
         Assert.Equal(match1.Id, mine!.Match.Id);
         Assert.Equal(lobby1.LobbyName, mine.LobbyName);
         Assert.Equal(lobby1.LobbyPassword, mine.LobbyPassword);
+        Assert.NotEqual(lobby1.LobbyName, lobby1.LobbyPassword);
         var notPlaying = await desktop[afk].GetAsync("/api/gamemanager/me/match");
         Assert.Equal(HttpStatusCode.NotFound, notPlaying.StatusCode);
 
