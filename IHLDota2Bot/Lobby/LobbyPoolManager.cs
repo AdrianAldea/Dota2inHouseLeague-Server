@@ -106,6 +106,16 @@ public class LobbyPoolManager : IHostedService
     {
         foreach (var account in steamOptions.PoolAccounts)
         {
+            // Mirrors SteamGcClientPool: an entry without credentials (e.g. an unset
+            // STEAM_BOT1_* in the Compose .env) has no Steam client, so listing it
+            // would show a phantom "Ready" account in /admin/pool_status.
+            if (
+                string.IsNullOrWhiteSpace(account.Username)
+                || string.IsNullOrWhiteSpace(account.Password)
+            )
+            {
+                continue;
+            }
             await accountPool.RegisterAccountAsync(account.Username, account.Password);
         }
 
@@ -906,7 +916,7 @@ public class LobbyPoolManager : IHostedService
                 SafeBroadcastAsync(
                     LobbyMessages.PlayerJoined(
                         e.Player.Username,
-                        e.Lobby.Players.Count,
+                        e.PlayerCount,
                         lobbyQueue.PlayersPerLobby
                     )
                 )
@@ -919,7 +929,7 @@ public class LobbyPoolManager : IHostedService
                 SafeBroadcastAsync(
                     LobbyMessages.PlayerLeft(
                         e.Player.Username,
-                        e.Lobby.Players.Count,
+                        e.PlayerCount,
                         lobbyQueue.PlayersPerLobby
                     )
                 )

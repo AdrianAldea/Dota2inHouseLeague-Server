@@ -30,7 +30,11 @@ public class LobbyPoolManagerTests
             CreatedAt = DateTime.UtcNow.AddHours(-3),
         };
 
-    private static LobbyPoolManager CreateManager(IMatchRepository matchRepository)
+    private static LobbyPoolManager CreateManager(
+        IMatchRepository matchRepository,
+        SteamOptions? poolSettings = null,
+        SteamAccountPool? accountPool = null
+    )
     {
         var httpClientFactory = new Mock<IHttpClientFactory>();
         httpClientFactory.Setup(f => f.CreateClient(It.IsAny<string>())).Returns(new HttpClient());
@@ -48,7 +52,7 @@ public class LobbyPoolManagerTests
         );
 
         return new LobbyPoolManager(
-            new SteamAccountPool(Mock.Of<ILogger<SteamAccountPool>>()),
+            accountPool ?? new SteamAccountPool(Mock.Of<ILogger<SteamAccountPool>>()),
             new LobbyQueue(
                 Mock.Of<ILogger<LobbyQueue>>(),
                 Options.Create(new LeagueOptions()),
@@ -59,7 +63,7 @@ public class LobbyPoolManagerTests
             PlayerRepositoryStubs.Empty(),
             steamGcPool,
             new IHLDota2Bot.Telemetry.GameMetrics(),
-            steamOptions,
+            poolSettings is null ? steamOptions : Options.Create(poolSettings),
             Options.Create(new LeagueOptions()),
             TimeProvider.System,
             Mock.Of<ILogger<LobbyPoolManager>>()
@@ -163,5 +167,39 @@ public class LobbyPoolManagerTests
             r => r.CancelMatchAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()),
             Times.Never
         );
+    }
+
+    [Fact]
+    public async Task Start_SkipsPoolAccountsWithoutCredentials()
+    {
+        // The Compose file always passes Steam__PoolAccounts__0__*, blank when the
+        // .env leaves STEAM_BOT1_* unset. Such an entry has no Steam client, so it
+        // must not show up as a "Ready" account in /admin/pool_status.
+        var repo = new Mock<IMatchRepository>();
+        repo.Setup(r =>
+                r.GetStaleInProgressMatchesAsync(
+                    It.IsAny<DateTime>(),
+                    It.IsAny<CancellationToken>()
+                )
+            )
+            .ReturnsAsync([]);
+        var accountPool = new SteamAccountPool(Mock.Of<ILogger<SteamAccountPool>>());
+        var settings = new SteamOptions
+        {
+            PoolAccounts =
+            [
+                new() { Username = "", Password = "" },
+                new() { Username = "bot2", Password = "" },
+                new() { Username = "  ", Password = "secret" },
+                new() { Username = "bot4", Password = "secret" },
+            ],
+        };
+        var manager = CreateManager(repo.Object, settings, accountPool);
+
+        await manager.StartAsync(CancellationToken.None);
+        await manager.StopAsync(CancellationToken.None);
+
+        var account = Assert.Single(accountPool.GetAllAccounts());
+        Assert.Equal("bot4", account.Username);
     }
 }

@@ -86,6 +86,7 @@ public class LobbyQueue
         List<Player>? notReadyWhenFull = null;
         Player? player;
         Lobby joinedLobby;
+        int seatsTaken = 0;
         string message;
 
         lock (lockObject)
@@ -137,16 +138,21 @@ public class LobbyQueue
                     notReadyWhenFull = currentLobby.Players.Where(p => !p.IsReady).ToList();
                 }
                 RefreshReadyCheckUnlocked(currentLobby);
+                seatsTaken = currentLobby.Players.Count;
 
-                message =
-                    $"{username} joined the queue ({currentLobby.Players.Count}/{PlayersPerLobby})";
+                message = $"{username} joined the queue ({seatsTaken}/{PlayersPerLobby})";
             }
         }
 
         if (added)
             PlayerJoined?.Invoke(
                 this,
-                new PlayerJoinedEventArgs { Player = player, Lobby = joinedLobby }
+                new PlayerJoinedEventArgs
+                {
+                    Player = player,
+                    Lobby = joinedLobby,
+                    PlayerCount = seatsTaken,
+                }
             );
 
         if (notReadyWhenFull != null)
@@ -164,6 +170,7 @@ public class LobbyQueue
         bool removed = false;
         Player? player;
         Lobby? lobby = null;
+        int seatsTaken = 0;
         string message;
 
         lock (lockObject)
@@ -190,13 +197,21 @@ public class LobbyQueue
                 player.CurrentLobbyId = null;
                 player.IsReady = false;
                 removed = true;
-                message =
-                    $"{player.Username} left the queue ({lobby?.Players.Count ?? 0}/{PlayersPerLobby})";
+                seatsTaken = lobby?.Players.Count ?? 0;
+                message = $"{player.Username} left the queue ({seatsTaken}/{PlayersPerLobby})";
             }
         }
 
         if (removed && player != null && lobby != null)
-            PlayerLeft?.Invoke(this, new PlayerLeftEventArgs { Player = player, Lobby = lobby });
+            PlayerLeft?.Invoke(
+                this,
+                new PlayerLeftEventArgs
+                {
+                    Player = player,
+                    Lobby = lobby,
+                    PlayerCount = seatsTaken,
+                }
+            );
 
         logger.LogInformation("{Message}", message);
         return Task.FromResult(new QueueOperationResponse { Success = removed, Message = message });

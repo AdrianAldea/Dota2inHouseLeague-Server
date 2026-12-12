@@ -9,12 +9,24 @@ public class PlayerJoinedEventArgs : EventArgs
 {
     public required Player Player { get; set; }
     public required Lobby Lobby { get; set; }
+
+    /// <summary>
+    /// Seats taken right after this change, read under the queue lock. Reading
+    /// <c>Lobby.Players.Count</c> in a handler races with concurrent joins.
+    /// </summary>
+    public required int PlayerCount { get; init; }
 }
 
 public class PlayerLeftEventArgs : EventArgs
 {
     public required Player Player { get; set; }
     public required Lobby Lobby { get; set; }
+
+    /// <summary>
+    /// Seats taken right after this change, read under the queue lock. Reading
+    /// <c>Lobby.Players.Count</c> in a handler races with concurrent joins.
+    /// </summary>
+    public required int PlayerCount { get; init; }
 }
 
 public class PlayerReadyEventArgs : EventArgs
