@@ -1,0 +1,110 @@
+# Production stack for a single Linux VPS: SQL Server, the Game Manager API, the
+# Discord bot, and Caddy in front (automatic HTTPS from Let's Encrypt).
+# See deploy/README.md for the step-by-step setup.
+#
+#   cd deploy && cp .env.example .env   # fill in the secrets
+#   docker compose up -d --build
+name: ihl
+
+services:
+  sql:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    restart: unless-stopped
+    environment:
+      ACCEPT_EULA: "Y"
+      # Express is free for production use (10 GB per database, plenty for a league).
+      # The image's default, Developer edition, is not licensed for production.
+      MSSQL_PID: Express
+      MSSQL_SA_PASSWORD: ${SQL_SA_PASSWORD:?Set SQL_SA_PASSWORD in deploy/.env}
+    volumes:
+      - sql-data:/var/opt/mssql
+      - ./backups:/var/opt/mssql/backups
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P "$$MSSQL_SA_PASSWORD" -C -b -Q "SELECT 1" -o /dev/null
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+    networks: [internal]
+
+  api:
+    build:
+      context: ..
+      dockerfile: IHLDota2Bot/Dockerfile
+    image: ihl-api
+    restart: unless-stopped
+    depends_on:
+      sql:
+        condition: service_healthy
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      ConnectionStrings__Dota2inHouseLeagueDB: Server=sql,1433;Database=Dota2inHouseLeague;User ID=sa;Password=${SQL_SA_PASSWORD};TrustServerCertificate=true
+      GameManager__AdminApiKey: ${ADMIN_API_KEY:?Set ADMIN_API_KEY in deploy/.env}
+      PlayerJwt__SigningKey: ${PLAYER_JWT_SIGNING_KEY:?Set PLAYER_JWT_SIGNING_KEY in deploy/.env}
+      SteamAuth__PublicBaseUrl: https://${PUBLIC_HOSTNAME:?Set PUBLIC_HOSTNAME in deploy/.env}
+      League__PlayersPerLobby: "10"
+      # The desktop client polls about once a second; 120/min per player leaves headroom.
+      PlayerRateLimit__PermitLimit: "120"
+      PlayerRateLimit__WindowSeconds: "60"
+      Swagger__Enabled: "false"
+      HealthChecks__Expose: "true"
+      # Trust X-Forwarded-* from Caddy, which lives on the internal network below.
+      ForwardedHeaders__KnownNetworks__0: 172.30.0.0/24
+      Steam__EnableReconnect: "true"
+      # League bots go in PoolAccounts; add __1__, __2__ ... for more simultaneous games.
+      Steam__PoolAccounts__0__Username: ${STEAM_BOT1_USERNAME:-}
+      Steam__PoolAccounts__0__Password: ${STEAM_BOT1_PASSWORD:-}
+      # Where the API posts channel messages (the Discord bot's internal endpoint).
+      services__Dota2inHouseLeague-Backend-Discord__http__0: http://discord:8080
+    volumes:
+      - steam-tokens:/home/app/.local/share/IHLDota2Bot
+    networks: [internal]
+
+  discord:
+    build:
+      context: ..
+      dockerfile: IHLDota2Bot.Discord/Dockerfile
+    image: ihl-discord
+    restart: unless-stopped
+    depends_on: [api]
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      Discord__Token: ${DISCORD_TOKEN:?Set DISCORD_TOKEN in deploy/.env}
+      Discord__ChannelId: ${DISCORD_CHANNEL_ID:?Set DISCORD_CHANNEL_ID in deploy/.env}
+      Discord__GuildId: ${DISCORD_GUILD_ID:-0}
+      Discord__AdminRoleName: ${DISCORD_ADMIN_ROLE:-}
+      SteamClient__ApiKey: ${ADMIN_API_KEY}
+      services__Dota2inHouseLeague-Backend__http__0: http://api:8080
+    # No ports: the bot's /message, /start and /stop endpoints have no auth of their
+    # own and must only be reachable from the API on the internal network.
+    networks: [internal]
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    depends_on: [api]
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      PUBLIC_HOSTNAME: ${PUBLIC_HOSTNAME}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    networks: [internal]
+
+networks:
+  internal:
+    ipam:
+      config:
+        - subnet: 172.30.0.0/24
+
+volumes:
+  sql-data:
+  steam-tokens:
+  caddy-data:
+  caddy-config:

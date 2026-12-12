@@ -1,4 +1,7 @@
 using System.Net;
+using System.Net.Http.Headers;
+using IHLDota2Bot.Auth;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace IHLDota2Bot.IntegrationTests;
 
@@ -42,5 +45,46 @@ public class PlayerRateLimitTests
 
         var limited = await client.GetAsync(Probe);
         Assert.Equal(HttpStatusCode.TooManyRequests, limited.StatusCode);
+    }
+
+    [Fact]
+    public async Task SignedInPlayers_EachGetTheirOwnBudget_EvenFromTheSameAddress()
+    {
+        // Behind a proxy or a shared NAT every player can arrive from one address.
+        // A shared bucket would throttle the whole league at once, since each desktop
+        // client polls about once a second.
+        await using var factory = new ConfigurableApiFactory(
+            new Dictionary<string, string?>
+            {
+                ["PlayerRateLimit:PermitLimit"] = "2",
+                ["PlayerRateLimit:WindowSeconds"] = "60",
+            }
+        );
+        var tokens = factory.Services.GetRequiredService<PlayerTokenService>();
+        using var alice = PlayerClient(factory, tokens, 76561198000000001);
+        using var bob = PlayerClient(factory, tokens, 76561198000000002);
+        const string poll = "/api/gamemanager/me/queue";
+
+        Assert.Equal(HttpStatusCode.OK, (await alice.GetAsync(poll)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await alice.GetAsync(poll)).StatusCode);
+        Assert.Equal(HttpStatusCode.TooManyRequests, (await alice.GetAsync(poll)).StatusCode);
+
+        // Bob shares the address but not Alice's budget.
+        Assert.Equal(HttpStatusCode.OK, (await bob.GetAsync(poll)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await bob.GetAsync(poll)).StatusCode);
+    }
+
+    private static HttpClient PlayerClient(
+        ConfigurableApiFactory factory,
+        PlayerTokenService tokens,
+        ulong steamId
+    )
+    {
+        var client = factory.CreateClient();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue(
+            "Bearer",
+            tokens.CreateToken(steamId, steamId.ToString(), "player", registered: true)
+        );
+        return client;
     }
 }

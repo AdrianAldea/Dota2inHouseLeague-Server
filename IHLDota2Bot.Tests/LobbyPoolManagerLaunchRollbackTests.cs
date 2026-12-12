@@ -80,7 +80,7 @@ public class LobbyPoolManagerLaunchRollbackTests
 
         var manager = CreateManager(accountPool, gcPool.Object, repo.Object);
 
-        // PlayersPerLobby defaults to 2: two players join and ready up → LobbyReady fires.
+        // Two-player lobbies (see CreateManager): two players join and ready up → LobbyReady fires.
         await manager.JoinQueueAsync(1, "alice", "76561198000000001");
         await manager.JoinQueueAsync(2, "bob", "76561198000000002");
         await manager.MarkPlayerReadyAsync(1);
@@ -122,7 +122,7 @@ public class LobbyPoolManagerLaunchRollbackTests
             accountPool,
             new LobbyQueue(
                 Mock.Of<ILogger<LobbyQueue>>(),
-                Options.Create(new LeagueOptions()),
+                Options.Create(new LeagueOptions { PlayersPerLobby = 2 }),
                 TimeProvider.System
             ),
             discordClient,

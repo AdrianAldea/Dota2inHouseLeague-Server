@@ -1,7 +1,10 @@
 using System.Net.Http.Json;
 using IHLDota2Bot.Common.DTOs;
 using IHLDota2Bot.Common.Requests;
+using IHLDota2Bot.Configuration;
 using IHLDota2Bot.IntegrationTests.TestSupport;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 
 namespace IHLDota2Bot.IntegrationTests;
 
@@ -53,7 +56,10 @@ public class QueueApiTests : IntegrationTestBase
         );
         Assert.Equal(1, status!.CurrentLobbyPlayerCount);
         Assert.Equal(1, status.TotalRegistered);
-        Assert.Equal(LeagueConstants.PlayersPerLobby, status.PlayersPerLobby);
+        var configured = Factory
+            .Services.GetRequiredService<IOptions<LeagueOptions>>()
+            .Value.PlayersPerLobby;
+        Assert.Equal(configured, status.PlayersPerLobby);
         Assert.Contains(status.Players, p => p.Username == "alice");
     }
 

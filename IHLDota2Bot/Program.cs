@@ -11,16 +11,21 @@ builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen();
 builder.Services.AddGameManager(builder.Configuration);
 
-// Behind the Cloudflare Tunnel, cloudflared terminates TLS at the edge and forwards plain
-// HTTP from the local loopback, so ctx.Request.Scheme would be "http" and the Steam OpenID
-// realm/return_to would come out as http:// even though players connect over https. Honour
-// X-Forwarded-Proto so the scheme reflects the public https URL. Trust the header ONLY from
-// the loopback cloudflared process (not arbitrary clients) so a remote caller can't spoof it.
+// Behind a reverse proxy (cloudflared on this machine, or Caddy in the Docker Compose
+// setup) TLS ends at the proxy, which forwards plain HTTP. Honour X-Forwarded-Proto so the
+// scheme reflects the public https URL, and X-Forwarded-For so per-IP rate limiting sees the
+// player's address instead of the proxy's. Trust the headers ONLY from known proxies so a
+// remote caller can't spoof them: loopback (cloudflared) plus any networks listed in
+// ForwardedHeaders:KnownNetworks (e.g. the Compose network the proxy container lives on).
+var trustedProxyNetworks =
+    builder.Configuration.GetSection("ForwardedHeaders:KnownNetworks").Get<string[]>() ?? [];
 builder.Services.Configure<ForwardedHeadersOptions>(options =>
 {
-    options.ForwardedHeaders = ForwardedHeaders.XForwardedProto;
+    options.ForwardedHeaders = ForwardedHeaders.XForwardedProto | ForwardedHeaders.XForwardedFor;
     options.KnownProxies.Add(IPAddress.Loopback); // 127.0.0.1
     options.KnownProxies.Add(IPAddress.IPv6Loopback); // ::1
+    foreach (var network in trustedProxyNetworks)
+        options.KnownIPNetworks.Add(System.Net.IPNetwork.Parse(network));
 });
 
 var app = builder.Build();
@@ -67,7 +72,7 @@ if (rateLimitOpts.PermitLimit <= 0)
 {
     app.Logger.LogWarning(
         "Player rate limiting is disabled (PlayerRateLimit:PermitLimit is 0). "
-            + "Set a positive limit (e.g. 60 per 60s window) for production."
+            + "Set a positive limit (e.g. 120 per 60s window) for production."
     );
 }
 

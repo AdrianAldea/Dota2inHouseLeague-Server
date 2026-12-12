@@ -1,0 +1,7 @@
+# Public HTTPS entry point. Caddy gets and renews the Let's Encrypt certificate for
+# PUBLIC_HOSTNAME on its own (DNS must point at this server, ports 80/443 open) and
+# forwards to the API with X-Forwarded-For/Proto, which the API trusts from this network.
+{$PUBLIC_HOSTNAME} {
+	encode gzip
+	reverse_proxy api:8080
+}

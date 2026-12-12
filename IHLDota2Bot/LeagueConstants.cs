@@ -7,11 +7,11 @@ namespace IHLDota2Bot;
 public static class LeagueConstants
 {
     /// <summary>
-    /// Default players required to fill a lobby. Overridable at runtime via
+    /// Players required to fill a lobby: a full 5v5 Dota match. Overridable via
     /// <c>League:PlayersPerLobby</c> (see <see cref="Configuration.LeagueOptions"/>);
-    /// kept small here for testing. Set config to 10 for a full 5v5 Dota match.
+    /// appsettings.Development.json sets 2 so a local test needs only two players.
     /// </summary>
-    public const int PlayersPerLobby = 2;
+    public const int PlayersPerLobby = 10;
 
     /// <summary>Default rating assigned to newly registered players.</summary>
     public const int DefaultRating = 1000;
