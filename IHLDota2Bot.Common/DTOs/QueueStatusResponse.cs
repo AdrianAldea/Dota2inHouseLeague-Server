@@ -8,6 +8,14 @@ public record QueueStatusResponse
     public required int PlayersReady { get; init; }
     public required int TotalRegistered { get; init; }
     public required int WaitingPlayers { get; init; }
+
+    /// <summary>
+    /// UTC time by which everyone in the full lobby must be ready, or the players
+    /// who aren't are removed. Null while the lobby has empty seats or when the
+    /// ready check is turned off.
+    /// </summary>
+    public DateTime? ReadyCheckDeadline { get; init; }
+
     public required IReadOnlyList<QueuePlayerSummary> Players { get; init; }
 }
 

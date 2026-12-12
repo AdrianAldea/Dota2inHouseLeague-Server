@@ -168,6 +168,9 @@ dotnet user-secrets set "SteamAuth:PublicBaseUrl" "https://ihl.example.com"
 
 Optional tuning (safe defaults, no secret): `League:PlayersPerLobby` controls how
 many players fill a lobby (default `2` for testing; set to `10` for full 5v5).
+`League:ReadyCheckTimeout` (default `00:05:00`) is how long a full lobby waits for
+everyone to `!ready`; after that, players who aren't ready are removed so the lobby
+can refill (ready players keep their seat). Set it to `00:00:00` to turn this off.
 Launch recovery, as `hh:mm:ss`: `League:BotWaitTimeout` (default `00:15:00`) is how
 long a readied lobby waits for a free, logged-on Steam bot before it is cancelled and
 its players released; `League:LobbyStartTimeout` (default `00:10:00`) is how long

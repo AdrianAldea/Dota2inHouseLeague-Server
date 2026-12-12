@@ -124,6 +124,14 @@ public static class MessagesFormatter
         sb.AppendLine(
             $"Registered: `{status.TotalRegistered}` · Waiting (not in lobby): `{status.WaitingPlayers}`"
         );
+        if (status.ReadyCheckDeadline is { } deadline)
+        {
+            // Discord renders <t:unix:R> as a live relative time ("in 4 minutes").
+            var unix = new DateTimeOffset(
+                DateTime.SpecifyKind(deadline, DateTimeKind.Utc)
+            ).ToUnixTimeSeconds();
+            sb.AppendLine($"Ready check: players not ready are removed <t:{unix}:R>");
+        }
 
         if (status.Players.Count == 0)
         {

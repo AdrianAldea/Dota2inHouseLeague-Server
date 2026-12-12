@@ -16,6 +16,16 @@ public class LeagueOptions
     public int PlayersPerLobby { get; set; } = LeagueConstants.PlayersPerLobby;
 
     /// <summary>
+    /// How long a full lobby waits for everyone to ready up. When it runs out, the
+    /// players who haven't readied are removed so the lobby can refill; players who
+    /// did ready keep their seat. The clock starts each time the lobby fills and is
+    /// checked every <see cref="LobbySweepInterval"/>. Set to <c>00:00:00</c> to
+    /// turn the ready check off (a full lobby then waits indefinitely).
+    /// Config: <c>League:ReadyCheckTimeout</c>.
+    /// </summary>
+    public TimeSpan ReadyCheckTimeout { get; set; } = TimeSpan.FromMinutes(5);
+
+    /// <summary>
     /// How long a lobby whose players all readied may wait for a working Steam bot
     /// (all bots busy or offline, or launches failing and being retried) before it
     /// is cancelled and its players are released to queue again.

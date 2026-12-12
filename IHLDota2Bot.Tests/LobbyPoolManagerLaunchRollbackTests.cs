@@ -120,7 +120,11 @@ public class LobbyPoolManagerLaunchRollbackTests
 
         return new LobbyPoolManager(
             accountPool,
-            new LobbyQueue(Mock.Of<ILogger<LobbyQueue>>(), Options.Create(new LeagueOptions())),
+            new LobbyQueue(
+                Mock.Of<ILogger<LobbyQueue>>(),
+                Options.Create(new LeagueOptions()),
+                TimeProvider.System
+            ),
             discordClient,
             repo,
             PlayerRepositoryStubs.Empty(),

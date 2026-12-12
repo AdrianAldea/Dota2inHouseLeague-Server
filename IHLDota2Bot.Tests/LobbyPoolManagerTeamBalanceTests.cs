@@ -116,7 +116,8 @@ public class LobbyPoolManagerTeamBalanceTests
             accountPool,
             new LobbyQueue(
                 Mock.Of<ILogger<LobbyQueue>>(),
-                Options.Create(new LeagueOptions { PlayersPerLobby = 4 })
+                Options.Create(new LeagueOptions { PlayersPerLobby = 4 }),
+                TimeProvider.System
             ),
             discordClient,
             repo.Object,

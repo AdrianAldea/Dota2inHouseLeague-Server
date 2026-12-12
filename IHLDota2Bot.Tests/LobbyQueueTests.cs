@@ -8,7 +8,8 @@ namespace IHLDota2Bot.Tests;
 
 /// <summary>
 /// Behavioural tests for the pure-domain <see cref="LobbyQueue"/>. Dependencies
-/// are an <see cref="ILogger{T}"/> stub and <see cref="LeagueOptions"/>. Tests are
+/// are an <see cref="ILogger{T}"/> stub, <see cref="LeagueOptions"/> and the system
+/// clock (ready-check timing is covered in <see cref="LobbyQueueReadyCheckTests"/>). Tests are
 /// written against the configured capacity rather than a hard-coded value so they
 /// stay correct if the lobby size is retuned.
 /// </summary>
@@ -19,7 +20,8 @@ public class LobbyQueueTests
     private static LobbyQueue CreateQueue() =>
         new(
             Mock.Of<ILogger<LobbyQueue>>(),
-            Options.Create(new LeagueOptions { PlayersPerLobby = Capacity })
+            Options.Create(new LeagueOptions { PlayersPerLobby = Capacity }),
+            TimeProvider.System
         );
 
     /// <summary>Joins <paramref name="count"/> distinct users, returning their ids.</summary>
@@ -39,7 +41,7 @@ public class LobbyQueueTests
     public void Constructor_NullLogger_Throws()
     {
         Assert.Throws<ArgumentNullException>(() =>
-            new LobbyQueue(null!, Options.Create(new LeagueOptions()))
+            new LobbyQueue(null!, Options.Create(new LeagueOptions()), TimeProvider.System)
         );
     }
 
@@ -47,7 +49,19 @@ public class LobbyQueueTests
     public void Constructor_NullOptions_Throws()
     {
         Assert.Throws<ArgumentNullException>(() =>
-            new LobbyQueue(Mock.Of<ILogger<LobbyQueue>>(), null!)
+            new LobbyQueue(Mock.Of<ILogger<LobbyQueue>>(), null!, TimeProvider.System)
+        );
+    }
+
+    [Fact]
+    public void Constructor_NullTimeProvider_Throws()
+    {
+        Assert.Throws<ArgumentNullException>(() =>
+            new LobbyQueue(
+                Mock.Of<ILogger<LobbyQueue>>(),
+                Options.Create(new LeagueOptions()),
+                null!
+            )
         );
     }
 

@@ -321,4 +321,41 @@ public class MessagesFormatterTests
         Assert.Contains("`[R]` alice", text);
         Assert.Contains("`[ ]` bob", text);
     }
+
+    [Fact]
+    public void FormatQueueStatus_WithReadyCheckDeadline_ShowsDiscordRelativeTimestamp()
+    {
+        var status = new QueueStatusResponse
+        {
+            CurrentLobbyId = "lobby-1",
+            CurrentLobbyPlayerCount = 2,
+            PlayersPerLobby = 2,
+            PlayersReady = 1,
+            TotalRegistered = 2,
+            WaitingPlayers = 0,
+            ReadyCheckDeadline = new DateTime(2026, 12, 12, 20, 5, 0, DateTimeKind.Utc),
+            Players = [],
+        };
+
+        var text = MessagesFormatter.FormatQueueStatus(status);
+
+        Assert.Contains("<t:1797105900:R>", text);
+    }
+
+    [Fact]
+    public void FormatQueueStatus_WithoutReadyCheckDeadline_OmitsReadyCheckLine()
+    {
+        var status = new QueueStatusResponse
+        {
+            CurrentLobbyId = "lobby-1",
+            CurrentLobbyPlayerCount = 1,
+            PlayersPerLobby = 2,
+            PlayersReady = 0,
+            TotalRegistered = 1,
+            WaitingPlayers = 0,
+            Players = [],
+        };
+
+        Assert.DoesNotContain("Ready check", MessagesFormatter.FormatQueueStatus(status));
+    }
 }

@@ -96,6 +96,7 @@ public class LobbyPoolManager : IHostedService
         this.lobbyQueue.LobbyReset += OnLobbyReset;
         this.lobbyQueue.LobbyFinished += OnLobbyFinished;
         this.lobbyQueue.LobbyFull += OnLobbyFull;
+        this.lobbyQueue.ReadyCheckExpired += OnReadyCheckExpired;
     }
 
     public async Task StartAsync(CancellationToken cancellationToken)
@@ -130,7 +131,8 @@ public class LobbyPoolManager : IHostedService
     /// <summary>
     /// Periodically runs <see cref="SweepAsync"/> so lobbies waiting for a bot get
     /// launched when one becomes usable (e.g. a bot finishing its Steam login),
-    /// and stalled lobbies are timed out instead of sitting Ready forever.
+    /// stalled lobbies are timed out instead of sitting Ready forever, and a full
+    /// lobby whose players don't all ready up drops the absent ones.
     /// </summary>
     private async Task RunSweepLoopAsync(CancellationToken cancellationToken)
     {
@@ -761,6 +763,9 @@ public class LobbyPoolManager : IHostedService
     /// <summary>
     /// Recovery pass, run on a timer (and directly by tests):
     /// <list type="number">
+    /// <item>Expires the open lobby's ready check: once it has been full for
+    /// <see cref="LeagueOptions.ReadyCheckTimeout"/>, players who aren't ready are
+    /// removed so it can refill.</item>
     /// <item>Cancels launched lobbies whose players never took their slots within
     /// <see cref="LeagueOptions.LobbyStartTimeout"/>: the bot leaves the Dota lobby, the
     /// match is cancelled, the bot is released and the players can queue again.</item>
@@ -771,6 +776,9 @@ public class LobbyPoolManager : IHostedService
     /// </summary>
     internal async Task SweepAsync()
     {
+        // Raises ReadyCheckExpired (announced by OnReadyCheckExpired) when it removes anyone.
+        lobbyQueue.ExpireReadyCheck();
+
         var now = timeProvider.GetUtcNow();
 
         List<string> stalled;
@@ -934,8 +942,25 @@ public class LobbyPoolManager : IHostedService
                 SafeBroadcastAsync(
                     LobbyMessages.LobbyFull(
                         e.Lobby.Id,
-                        e.Lobby.Players.Count,
-                        lobbyQueue.PlayersPerLobby
+                        lobbyQueue.PlayersPerLobby,
+                        lobbyQueue.PlayersPerLobby,
+                        e.NotReadyPlayers.Select(p => p.UserId).ToList(),
+                        lobbyQueue.ReadyCheckTimeout
+                    )
+                )
+        );
+
+    private void OnReadyCheckExpired(object? sender, ReadyCheckExpiredEventArgs e) =>
+        RunHandlerSafely(
+            nameof(OnReadyCheckExpired),
+            () =>
+                SafeBroadcastAsync(
+                    LobbyMessages.ReadyCheckExpired(
+                        e.Lobby.Id,
+                        e.RemovedPlayers.Select(p => p.UserId).ToList(),
+                        e.RemainingPlayerCount,
+                        lobbyQueue.PlayersPerLobby,
+                        lobbyQueue.ReadyCheckTimeout
                     )
                 )
         );

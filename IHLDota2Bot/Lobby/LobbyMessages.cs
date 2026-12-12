@@ -67,8 +67,36 @@ internal static class LobbyMessages
     public static string LobbyFinished(string lobbyId) =>
         $"Lobby {lobbyId} has finished. Players can now join the next lobby.";
 
-    public static string LobbyFull(string lobbyId, int count, int capacity) =>
-        $"Lobby {lobbyId} is full ({count}/{capacity}). Waiting for everyone to !ready.";
+    /// <summary>
+    /// Lobby filled. With the ready check on, pings whoever still has to ready and
+    /// says how long they have; otherwise just asks everyone to ready.
+    /// </summary>
+    public static string LobbyFull(
+        string lobbyId,
+        int count,
+        int capacity,
+        IReadOnlyCollection<ulong> notReadyUserIds,
+        TimeSpan readyCheckTimeout
+    )
+    {
+        var header = $"Lobby {lobbyId} is full ({count}/{capacity}).";
+        if (readyCheckTimeout <= TimeSpan.Zero || notReadyUserIds.Count == 0)
+            return $"{header} Waiting for everyone to !ready.";
+
+        return $"{header} {Mentions(notReadyUserIds)} type !ready within {Describe(readyCheckTimeout)} or you'll be removed from the lobby.";
+    }
+
+    public static string ReadyCheckExpired(
+        string lobbyId,
+        IReadOnlyCollection<ulong> removedUserIds,
+        int remaining,
+        int capacity,
+        TimeSpan readyCheckTimeout
+    ) =>
+        $"⏱️ Not everyone readied in lobby {lobbyId} within {Describe(readyCheckTimeout)}. Removed: {Mentions(removedUserIds)} (use !join to queue again). The lobby is open with {remaining}/{capacity}: !join to take a seat.";
+
+    private static string Mentions(IEnumerable<ulong> userIds) =>
+        string.Join(" ", userIds.Select(id => $"<@{id}>"));
 
     public static string GameStarted(string lobbyId) => $"GAME STARTED: {lobbyId}";
 

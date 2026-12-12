@@ -9,6 +9,12 @@ public class Lobby
     public DateTime CreatedAt { get; set; }
     public DateTime? FinishedAt { get; set; }
 
+    /// <summary>
+    /// When this open lobby last became full, starting its ready check; null while
+    /// it has empty seats or once it leaves the queue. See <see cref="Configuration.LeagueOptions.ReadyCheckTimeout"/>.
+    /// </summary>
+    public DateTime? ReadyCheckStartedAt { get; set; }
+
     public int ReadyCount => Players.Count(p => p.IsReady);
     public int TotalCount => Players.Count;
 
