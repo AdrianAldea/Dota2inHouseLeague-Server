@@ -42,19 +42,89 @@ public class TeamBalancerTests
     }
 
     [Fact]
-    public void Balance_EqualRatings_AlternatesInputOrder()
+    public void Balance_EqualRatings_KeepsTheFirstFairSplitInInputOrder()
     {
-        // All ties: the stable sort keeps input order and the greedy pass
-        // alternates, so shuffling the input (as the caller does) varies teams.
+        // All ties: every split is equally fair, so the first one in input order
+        // wins. The caller shuffles the input, which is what varies the teams.
         var players = Enumerable.Range(1, 10).Select(i => ((ulong)i, 1000)).ToList();
 
         var assignments = TeamBalancer.Balance(players);
 
         var (radiant, dire) = Split(assignments);
-        Assert.Equal(5, radiant.Count);
-        Assert.Equal(5, dire.Count);
-        Assert.Equal([1UL, 3UL, 5UL, 7UL, 9UL], radiant);
-        Assert.Equal([2UL, 4UL, 6UL, 8UL, 10UL], dire);
+        Assert.Equal([1UL, 2UL, 3UL, 4UL, 5UL], radiant);
+        Assert.Equal([6UL, 7UL, 8UL, 9UL, 10UL], dire);
+    }
+
+    [Theory]
+    // The greedy pass these replaced left a 100-point gap here; 1400+1200+900
+    // against 1250+1150+1100 is a perfect 3500 vs 3500.
+    [InlineData(new[] { 1400, 1250, 1200, 1150, 1100, 900 }, 0)]
+    // A realistic 5v5 where greedy was 150 apart; the best split is 10 apart.
+    [InlineData(new[] { 1280, 1270, 1260, 1250, 1210, 1190, 1120, 1110, 1100, 940 }, 10)]
+    public void Balance_FindsTheFairestPossibleSplit(int[] ratings, int expectedGap)
+    {
+        var players = ratings.Select((r, i) => ((ulong)(i + 1), r)).ToList();
+
+        Assert.Equal(expectedGap, Gap(players, TeamBalancer.Balance(players)));
+    }
+
+    [Fact]
+    public void Balance_NeverWorseThanAnyOtherSplit()
+    {
+        var random = new Random(42);
+        for (var round = 0; round < 200; round++)
+        {
+            var count = random.Next(2, 11);
+            var players = Enumerable
+                .Range(1, count)
+                .Select(i => ((ulong)i, random.Next(700, 1700)))
+                .ToList();
+
+            var best = BestPossibleGap(players);
+
+            Assert.Equal(best, Gap(players, TeamBalancer.Balance(players)));
+        }
+    }
+
+    [Fact]
+    public void Balance_BigLobby_FallsBackToGreedyButStillFillsBothTeams()
+    {
+        var players = Enumerable
+            .Range(1, TeamBalancer.MaxExhaustivePlayers + 2)
+            .Select(i => ((ulong)i, 1000 + i * 10))
+            .ToList();
+
+        var (radiant, dire) = Split(TeamBalancer.Balance(players));
+
+        Assert.Equal(players.Count / 2, radiant.Count);
+        Assert.Equal(players.Count - players.Count / 2, dire.Count);
+    }
+
+    private static long Gap(
+        List<(ulong UserId, int Rating)> players,
+        List<(ulong UserId, MatchTeam Team)> assignments
+    )
+    {
+        var rating = players.ToDictionary(p => p.UserId, p => p.Rating);
+        var radiant = assignments
+            .Where(a => a.Team == MatchTeam.Radiant)
+            .Sum(a => rating[a.UserId]);
+        var dire = assignments.Where(a => a.Team == MatchTeam.Dire).Sum(a => rating[a.UserId]);
+        return Math.Abs(radiant - dire);
+    }
+
+    private static long BestPossibleGap(List<(ulong UserId, int Rating)> players)
+    {
+        var total = players.Sum(p => p.Rating);
+        var best = long.MaxValue;
+        for (var mask = 0; mask < 1 << players.Count; mask++)
+        {
+            if (System.Numerics.BitOperations.PopCount((uint)mask) != players.Count / 2)
+                continue;
+            var radiant = players.Where((_, i) => (mask & (1 << i)) != 0).Sum(p => p.Rating);
+            best = Math.Min(best, Math.Abs(total - 2L * radiant));
+        }
+        return best;
     }
 
     [Fact]

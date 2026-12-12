@@ -11,18 +11,19 @@ public static class CommandHelpText
     )
     {
         ["register"] =
-            "**!register <steamId>**\nLinks your Discord account to a 17-digit Steam ID. Re-running it updates the row but preserves rating and W/L.",
+            "**!register <Friend ID or SteamID64>**\nLinks your Discord account to your Steam account, which the bot invites to each Dota lobby. Accepts your Dota 2 Friend ID, your 17-digit SteamID64, or your steamcommunity.com/profiles/… link. Re-running it updates your Steam account but keeps your rating and W/L.",
         ["link"] =
-            "**!link <steamId>**\nUpdates the Steam ID on your existing registration. Must be registered first.",
+            "**!link <Friend ID or SteamID64>**\nChanges the Steam account on your existing registration (same formats as `!register`). Must be registered first.",
         ["unregister"] =
-            "**!unregister**\nRemoves your row from the database and pulls you out of the current queue.",
+            "**!unregister**\nDeletes your league account and pulls you out of the queue. Only possible before your first match; after that your record stays in the league history.",
         ["profile"] = "**!profile**\nAlias for `!mystats` — shows your own rating + W/L.",
         ["queue"] =
-            "**!queue** (alias `!q`)\nJoins the matchmaking queue. Refused if you're banned or already in a lobby.",
+            "**!queue** (aliases `!q`, `!join`)\nJoins the open lobby. Refused if you're banned, already in a lobby, or the lobby is full (a new one opens as soon as everyone in it is ready).",
         ["q"] = "**!q**\nAlias for `!queue`.",
+        ["join"] = "**!join**\nAlias for `!queue`.",
         ["leave"] = "**!leave**\nRemoves you from the current lobby. Clears your ready flag.",
         ["ready"] =
-            "**!ready**\nMarks you ready in your current lobby. When the whole lobby is ready, a match is auto-created with a random 5/5 team split.",
+            "**!ready**\nMarks you ready in your current lobby. When the lobby is full and everyone is ready, the bot sets up a Dota lobby with rating-balanced teams and invites everyone. Once a full lobby's ready check starts, players who don't ready in time lose their seat.",
         ["unready"] = "**!unready**\nFlips your ready state back to not-ready.",
         ["status"] =
             "**!status**\nLists the current lobby roster with ready markers and counts of registered/waiting players.",

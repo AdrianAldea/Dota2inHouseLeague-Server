@@ -1,3 +1,5 @@
+using IHLDota2Bot.Common.Requests;
+
 namespace IHLDota2Bot.Configuration;
 
 /// <summary>
@@ -52,4 +54,13 @@ public class LeagueOptions
     /// timeout. Config: <c>League:LobbySweepInterval</c>.
     /// </summary>
     public TimeSpan LobbySweepInterval { get; set; } = TimeSpan.FromSeconds(15);
+
+    /// <summary>
+    /// Dota server region league games are hosted in: the Game Coordinator's
+    /// <c>server_region</c> code. Pick the one closest to most players, since it
+    /// decides everyone's ping. Common values: 3 = Europe West (Luxembourg, the
+    /// default), 8 = Stockholm, 9 = Europe East (Vienna), 1 = US West, 2 = US East.
+    /// Config: <c>League:ServerRegion</c>.
+    /// </summary>
+    public uint ServerRegion { get; set; } = CreateLobbyRequest.DefaultServerRegion;
 }

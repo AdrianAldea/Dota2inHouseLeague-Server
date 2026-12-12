@@ -53,22 +53,25 @@ public class CommandHandlerTests
         var steam = Steam();
         steam
             .Setup(s =>
-                s.RegisterPlayerAsync(
-                    It.IsAny<RegisterPlayerRequest>(),
+                s.TryRegisterPlayerAsync(
+                    It.Is<RegisterPlayerRequest>(r => r.SteamId == 76561198000000001),
                     It.IsAny<CancellationToken>()
                 )
             )
             .ReturnsAsync(
-                new RegisteredPlayer
-                {
-                    SteamId = "76561",
-                    Username = "alice",
-                    UserId = "1",
-                }
+                new RegistrationAttempt(
+                    new RegisteredPlayer
+                    {
+                        SteamId = "76561198000000001",
+                        Username = "alice",
+                        UserId = "1",
+                    },
+                    null
+                )
             );
         var ctx = new FakeCommandContext
         {
-            Parts = ["register", "76561"],
+            Parts = ["register", "76561198000000001"],
             AuthorId = 1,
             AuthorUsername = "alice",
         };
@@ -76,24 +79,86 @@ public class CommandHandlerTests
         await new RegisterCommandHandler(steam.Object).HandleAsync(ctx);
 
         Assert.Contains("alice", ctx.SingleReply());
-        Assert.Contains("76561", ctx.Replies[0]);
+        Assert.Contains("76561198000000001", ctx.Replies[0]);
+        Assert.Contains("`!queue`", ctx.Replies[0]);
     }
 
-    [Fact]
-    public async Task Register_ApiReturnsNull_RepliesFailure()
+    [Theory]
+    // The Dota 2 Friend ID most players know, a profile link, and the [U:1:n] form
+    // all name account 39734273 = SteamID64 76561198000000001.
+    [InlineData("39734273")]
+    [InlineData("https://steamcommunity.com/profiles/76561198000000001/")]
+    [InlineData("<https://steamcommunity.com/profiles/76561198000000001>")]
+    [InlineData("[U:1:39734273]")]
+    public async Task Register_AcceptsTheFormsPlayersKnow(string typed)
     {
         var steam = Steam();
         steam
             .Setup(s =>
-                s.RegisterPlayerAsync(
+                s.TryRegisterPlayerAsync(
                     It.IsAny<RegisterPlayerRequest>(),
                     It.IsAny<CancellationToken>()
                 )
             )
-            .ReturnsAsync((RegisteredPlayer?)null);
+            .ReturnsAsync(new RegistrationAttempt(null, "stop here"));
         var ctx = new FakeCommandContext
         {
-            Parts = ["register", "76561"],
+            Parts = ["register", typed],
+            AuthorId = 1,
+            AuthorUsername = "alice",
+        };
+
+        await new RegisterCommandHandler(steam.Object).HandleAsync(ctx);
+
+        steam.Verify(s =>
+            s.TryRegisterPlayerAsync(
+                It.Is<RegisterPlayerRequest>(r => r.SteamId == 76561198000000001),
+                It.IsAny<CancellationToken>()
+            )
+        );
+    }
+
+    [Fact]
+    public async Task Register_RefusedByTheServer_RepliesWithTheReason()
+    {
+        // e.g. the Steam account is already registered (409): saying "try again later"
+        // would send the player round in circles.
+        var steam = Steam();
+        steam
+            .Setup(s =>
+                s.TryRegisterPlayerAsync(
+                    It.IsAny<RegisterPlayerRequest>(),
+                    It.IsAny<CancellationToken>()
+                )
+            )
+            .ReturnsAsync(new RegistrationAttempt(null, "already registered to another player"));
+        var ctx = new FakeCommandContext
+        {
+            Parts = ["register", "76561198000000001"],
+            AuthorId = 1,
+            AuthorUsername = "alice",
+        };
+
+        await new RegisterCommandHandler(steam.Object).HandleAsync(ctx);
+
+        Assert.Equal("already registered to another player", ctx.SingleReply());
+    }
+
+    [Fact]
+    public async Task Register_ApiUnreachable_RepliesFailure()
+    {
+        var steam = Steam();
+        steam
+            .Setup(s =>
+                s.TryRegisterPlayerAsync(
+                    It.IsAny<RegisterPlayerRequest>(),
+                    It.IsAny<CancellationToken>()
+                )
+            )
+            .ReturnsAsync(new RegistrationAttempt(null, null));
+        var ctx = new FakeCommandContext
+        {
+            Parts = ["register", "76561198000000001"],
             AuthorId = 1,
             AuthorUsername = "alice",
         };
@@ -427,7 +492,7 @@ public class CommandHandlerTests
         var ctx = new FakeCommandContext { Parts = ["help", "queue"], AuthorId = 1 };
         await new CommandsCommandHandler().HandleAsync(ctx);
 
-        Assert.Contains("matchmaking queue", ctx.SingleReply());
+        Assert.Contains("Joins the open lobby", ctx.SingleReply());
     }
 
     [Fact]

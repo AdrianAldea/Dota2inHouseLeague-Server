@@ -7,10 +7,16 @@ namespace IHLDota2Bot;
 /// </summary>
 public static class LobbyNaming
 {
-    public static string For(string lobbyId)
+    public static string For(string lobbyId) => $"Dota2IHL-{ShortId(lobbyId)}";
+
+    /// <summary>
+    /// The lobby's short code for players: the first 8 characters of its id, the
+    /// same code that ends the Dota lobby name, so a player reading "lobby
+    /// `3fa85f64`" in Discord finds <c>Dota2IHL-3fa85f64</c> in the lobby browser.
+    /// </summary>
+    public static string ShortId(string lobbyId)
     {
         ArgumentNullException.ThrowIfNull(lobbyId);
-        var shortId = lobbyId.Length >= 8 ? lobbyId[..8] : lobbyId;
-        return $"Dota2IHL-{shortId}";
+        return lobbyId.Length >= 8 ? lobbyId[..8] : lobbyId;
     }
 }

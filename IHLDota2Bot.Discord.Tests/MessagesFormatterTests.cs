@@ -234,6 +234,73 @@ public class MessagesFormatterTests
         Assert.DoesNotContain("Your team", text);
     }
 
+    [Fact]
+    public void FormatMatch_InProgress_ShowsWhereTheResultReportsStand()
+    {
+        var match = new MatchSummary
+        {
+            Id = Guid.NewGuid(),
+            LobbyId = "lobby-1",
+            CreatedAt = DateTime.UtcNow,
+            CompletedAt = null,
+            Status = MatchStatus.InProgress,
+            WinningTeam = null,
+            Players =
+            [
+                P(1, "alice", MatchTeam.Radiant, false) with
+                {
+                    ReportedWinner = MatchTeam.Radiant,
+                },
+                P(2, "bob", MatchTeam.Radiant, false) with
+                {
+                    ReportedWinner = MatchTeam.Radiant,
+                },
+                P(3, "cy", MatchTeam.Dire, false),
+            ],
+        };
+
+        var text = MessagesFormatter.FormatMatch(match, viewerUserId: 3);
+
+        Assert.Contains("Result reports: Radiant `2` · Dire `0`", text);
+    }
+
+    [Fact]
+    public void FormatMatch_InProgressWithoutReports_SaysHowToReport()
+    {
+        var match = new MatchSummary
+        {
+            Id = Guid.NewGuid(),
+            LobbyId = "lobby-1",
+            CreatedAt = DateTime.UtcNow,
+            CompletedAt = null,
+            Status = MatchStatus.InProgress,
+            WinningTeam = null,
+            Players = [P(1, "alice", MatchTeam.Radiant, false)],
+        };
+
+        Assert.Contains(
+            "Result reports: none yet (`!report radiant|dire`",
+            MessagesFormatter.FormatMatch(match, viewerUserId: 1)
+        );
+    }
+
+    [Fact]
+    public void FormatMatch_Completed_OmitsTheReportLine()
+    {
+        var match = new MatchSummary
+        {
+            Id = Guid.NewGuid(),
+            LobbyId = "lobby-1",
+            CreatedAt = DateTime.UtcNow,
+            CompletedAt = DateTime.UtcNow,
+            Status = MatchStatus.Completed,
+            WinningTeam = MatchTeam.Radiant,
+            Players = [P(1, "alice", MatchTeam.Radiant, true)],
+        };
+
+        Assert.DoesNotContain("Result reports", MessagesFormatter.FormatMatch(match, 1));
+    }
+
     // ── FormatRecentMatches ──
 
     [Fact]
@@ -358,4 +425,46 @@ public class MessagesFormatterTests
 
         Assert.DoesNotContain("Ready check", MessagesFormatter.FormatQueueStatus(status));
     }
+
+    [Fact]
+    public void FormatQueueStatus_ShowsGamesInProgress_NotTheConfusingWaitingCount()
+    {
+        // "Waiting (not in lobby)" counted everyone who had queued since the last
+        // restart; there is no waiting list, so it misled players.
+        var status = new QueueStatusResponse
+        {
+            CurrentLobbyId = "lobby-3",
+            CurrentLobbyPlayerCount = 1,
+            PlayersPerLobby = 10,
+            PlayersReady = 0,
+            TotalRegistered = 21,
+            WaitingPlayers = 20,
+            LobbiesInProgress = 2,
+            Players = [],
+        };
+
+        var text = MessagesFormatter.FormatQueueStatus(status);
+
+        Assert.Contains("Games starting or in progress: `2`", text);
+        Assert.DoesNotContain("Waiting", text);
+        Assert.DoesNotContain("Registered", text);
+    }
+
+    [Fact]
+    public void FormatQueueStatus_NoGamesInProgress_OmitsTheLine() =>
+        Assert.DoesNotContain(
+            "in progress",
+            MessagesFormatter.FormatQueueStatus(
+                new QueueStatusResponse
+                {
+                    CurrentLobbyId = "lobby-1",
+                    CurrentLobbyPlayerCount = 0,
+                    PlayersPerLobby = 10,
+                    PlayersReady = 0,
+                    TotalRegistered = 0,
+                    WaitingPlayers = 0,
+                    Players = [],
+                }
+            )
+        );
 }

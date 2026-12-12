@@ -24,4 +24,10 @@ public record CreateLobbyRequest
     // Opaque identifier the app uses to correlate this Dota lobby back to
     // its own match/lobby record. Echoed back via LobbyLaunchedEventArgs.
     public string? AppLobbyId { get; init; }
+
+    // Dota server region the game is hosted in (the GC's server_region code;
+    // 3 = Europe West, 8 = Stockholm, 9 = Europe East/Vienna, 1 = US West, 2 = US East).
+    public uint ServerRegion { get; init; } = DefaultServerRegion;
+
+    public const uint DefaultServerRegion = 3;
 }

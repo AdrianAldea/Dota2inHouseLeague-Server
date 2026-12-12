@@ -132,4 +132,10 @@ public record ReportMatchResult
     public required string Message { get; init; }
     public ReportMatchOutcome Outcome { get; init; }
     public MatchSummary? Match { get; init; }
+
+    /// <summary>
+    /// The rating change this call applied to each team, or null when it applied none
+    /// (vote recorded, cancelled, already settled).
+    /// </summary>
+    public (int Radiant, int Dire)? RatingChange { get; init; }
 }

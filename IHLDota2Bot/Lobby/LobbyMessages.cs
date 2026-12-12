@@ -7,34 +7,54 @@ namespace IHLDota2Bot;
 /// the phrasing here lets <see cref="LobbyPoolManager"/> read as intent
 /// ("broadcast PlayerJoined") instead of inline string building, and puts every
 /// user-visible message in one place to tweak.
+/// <para>
+/// Conventions, all for the players reading the channel: lobbies are named by their
+/// short code (<see cref="LobbyNaming.ShortId"/>, which also ends the Dota lobby name)
+/// rather than a full GUID; the command to queue is <c>!queue</c>; Steam bot account
+/// names never appear (they are half of the bots' login and mean nothing to players).
+/// </para>
 /// </summary>
 internal static class LobbyMessages
 {
+    /// <summary>The command players type to (re)join the queue.</summary>
+    public const string QueueCommand = "`!queue`";
+
+    private static string Code(string lobbyId) => $"`{LobbyNaming.ShortId(lobbyId)}`";
+
     public static string NoAvailableAccounts(string lobbyId, TimeSpan waitTimeout) =>
-        $"No free Steam bot for lobby {lobbyId} right now. It starts automatically as soon as one is available (cancelled if none within {Describe(waitTimeout)}).";
+        $"Everyone in lobby {Code(lobbyId)} is ready, but every league bot is busy. "
+        + $"Your game starts automatically as soon as one is free (cancelled if none frees up within {Describe(waitTimeout)}).";
 
-    public static string PersistFailed(
-        string lobbyId,
-        string accountUsername,
-        TimeSpan retryDelay
-    ) =>
-        $"⚠️ Lobby {lobbyId} could not be saved to the database. Account {accountUsername} released; retrying in {Describe(retryDelay)}.";
+    public static string PersistFailed(string lobbyId, TimeSpan retryDelay) =>
+        $"⚠️ Lobby {Code(lobbyId)} could not be saved. Retrying in {Describe(retryDelay)}; everyone keeps their seat.";
 
-    public static string LaunchFailed(
-        string lobbyId,
-        string accountUsername,
-        TimeSpan retryDelay
-    ) =>
-        $"⚠️ Lobby {lobbyId} could not be created on Steam. Match cancelled and account {accountUsername} released; retrying in {Describe(retryDelay)}.";
+    public static string LaunchFailed(string lobbyId, TimeSpan retryDelay) =>
+        $"⚠️ Steam could not create the Dota lobby for {Code(lobbyId)}. Retrying in {Describe(retryDelay)}; everyone keeps their seat.";
 
     public static string BotWaitTimedOut(string lobbyId, TimeSpan waitTimeout) =>
-        $"⏱️ Lobby {lobbyId} could not get a working Steam bot within {Describe(waitTimeout)} and was cancelled. Players released: use !join to queue again.";
+        $"⏱️ No league bot became free for lobby {Code(lobbyId)} within {Describe(waitTimeout)}, so it was cancelled. Type {QueueCommand} to queue again.";
 
-    public static string LobbyStartTimedOut(string lobbyId, TimeSpan startTimeout) =>
-        $"⏱️ Lobby {lobbyId} did not start within {Describe(startTimeout)} (not everyone took a slot). Cancelling the match; players can !join again.";
+    /// <summary>
+    /// The Dota lobby was up but the game never launched. Names who still hadn't
+    /// taken their slot, when the bot could tell, so the others know who held the
+    /// game up.
+    /// </summary>
+    public static string LobbyStartTimedOut(
+        string lobbyId,
+        TimeSpan startTimeout,
+        IReadOnlyCollection<Player> notSeated
+    )
+    {
+        var who =
+            notSeated.Count == 0
+                ? "Not everyone took their team slot."
+                : $"Never took their team slot: {PlayerMentions.Join(notSeated)}.";
+        return $"⏱️ Lobby {Code(lobbyId)} did not start within {Describe(startTimeout)}. {who} "
+            + $"The match is cancelled with no rating change; type {QueueCommand} to play again.";
+    }
 
     public static string LobbyCancelled(string lobbyId) =>
-        $"Lobby {lobbyId} was cancelled before it started. Players released: use !join to queue again.";
+        $"Lobby {Code(lobbyId)} was cancelled before it started. Type {QueueCommand} to queue again.";
 
     /// <summary>
     /// The Dota lobby is up. Lists the teams because the game only starts once
@@ -44,22 +64,21 @@ internal static class LobbyMessages
         string lobbyId,
         string lobbyName,
         string lobbyPassword,
-        string accountUsername,
         IReadOnlyCollection<string> radiant,
         IReadOnlyCollection<string> dire
     ) =>
         string.Join(
             "\n",
             [
-                $"Lobby {lobbyId} is ready! Steam lobby `{lobbyName}` (password `{lobbyPassword}`). Assigned account: {accountUsername}",
+                $"✅ Lobby {Code(lobbyId)} is ready! Accept the Steam invite in Dota 2, or find `{lobbyName}` under Custom Lobbies (password `{lobbyPassword}`).",
                 $"**Radiant:** {string.Join(", ", radiant)}",
                 $"**Dire:** {string.Join(", ", dire)}",
                 "Sit on your own team's side; the game starts as soon as everyone is in place.",
             ]
         );
 
-    public static string LobbyCreated(string lobbyId, int playerCount) =>
-        $"New lobby created: {lobbyId} ({playerCount} players)";
+    public static string LobbyCreated(int playerCount, int capacity) =>
+        $"A new lobby is open ({playerCount}/{capacity}). Type {QueueCommand} to join.";
 
     public static string PlayerJoined(string username, int count, int capacity) =>
         $"{username} joined the queue ({count}/{capacity})";
@@ -79,7 +98,7 @@ internal static class LobbyMessages
         $"Queue reset. {removedPlayerCount} player(s) removed from the current lobby.";
 
     public static string LobbyFinished(string lobbyId) =>
-        $"Lobby {lobbyId} has finished. Players can now join the next lobby.";
+        $"Lobby {Code(lobbyId)} is closed. Type {QueueCommand} to play again.";
 
     /// <summary>
     /// Lobby filled. With the ready check on, pings whoever still has to ready and
@@ -89,33 +108,30 @@ internal static class LobbyMessages
         string lobbyId,
         int count,
         int capacity,
-        IReadOnlyCollection<ulong> notReadyUserIds,
+        IReadOnlyCollection<Player> notReady,
         TimeSpan readyCheckTimeout
     )
     {
-        var header = $"Lobby {lobbyId} is full ({count}/{capacity}).";
-        if (readyCheckTimeout <= TimeSpan.Zero || notReadyUserIds.Count == 0)
-            return $"{header} Waiting for everyone to !ready.";
+        var header = $"Lobby {Code(lobbyId)} is full ({count}/{capacity})!";
+        if (readyCheckTimeout <= TimeSpan.Zero || notReady.Count == 0)
+            return $"{header} Waiting for everyone to type `!ready`.";
 
-        return $"{header} {Mentions(notReadyUserIds)} type !ready within {Describe(readyCheckTimeout)} or you'll be removed from the lobby.";
+        return $"{header} {PlayerMentions.Join(notReady)} type `!ready` within {Describe(readyCheckTimeout)} or you'll lose your seat.";
     }
 
     public static string ReadyCheckExpired(
         string lobbyId,
-        IReadOnlyCollection<ulong> removedUserIds,
+        IReadOnlyCollection<Player> removed,
         int remaining,
         int capacity,
         TimeSpan readyCheckTimeout
     ) =>
-        $"⏱️ Not everyone readied in lobby {lobbyId} within {Describe(readyCheckTimeout)}. Removed: {Mentions(removedUserIds)} (use !join to queue again). The lobby is open with {remaining}/{capacity}: !join to take a seat.";
+        $"⏱️ The ready check for lobby {Code(lobbyId)} ran out after {Describe(readyCheckTimeout)}. "
+        + $"Removed: {PlayerMentions.Join(removed)} (type {QueueCommand} to rejoin). "
+        + $"The lobby now has {remaining}/{capacity}: type {QueueCommand} to take a seat.";
 
-    private static string Mentions(IEnumerable<ulong> userIds) =>
-        string.Join(" ", userIds.Select(id => $"<@{id}>"));
-
-    public static string GameStarted(string lobbyId) => $"GAME STARTED: {lobbyId}";
-
-    public static string GameFinished(string lobbyId, string accountLabel) =>
-        $"GAME FINISHED: {lobbyId} | Account {accountLabel} released";
+    public static string GameStarted(string lobbyId) =>
+        $"🎮 Lobby {Code(lobbyId)} has started. Good luck, have fun!";
 
     /// <summary>"15 minutes", "30 seconds", "1 minute 30 seconds".</summary>
     internal static string Describe(TimeSpan span)
@@ -137,31 +153,63 @@ internal static class LobbyMessages
         ulong dotaMatchId
     )
     {
-        var winnerText = winningTeam?.ToString() ?? "No winner (not scored)";
-        return $"🏁 Match for lobby {lobbyId} finished. Winner: {winnerText} (Dota match {dotaMatchId}).";
+        var winnerText = winningTeam?.ToString() ?? "no winner (not scored)";
+        var dotaMatch = dotaMatchId == 0 ? "" : $" (Dota match {dotaMatchId})";
+        return $"🏁 The match in lobby {Code(lobbyId)} finished{dotaMatch}. Winner: {winnerText}. "
+            + "The result could not be saved; an admin will settle it.";
     }
 
-    /// <summary>Multi-line result card posted to Discord when a match completes.</summary>
-    public static string MatchResult(MatchSummary match, ulong dotaMatchId)
+    /// <summary>
+    /// Multi-line result card posted to Discord when a match is settled, whether the
+    /// Dota GC scored it or the players' reports agreed. Shows both teams and the
+    /// rating each side gained or lost, which is what players look for first.
+    /// </summary>
+    /// <param name="match">The settled match.</param>
+    /// <param name="dotaMatchId">The GC's match id, or 0 when not known (settled by reports).</param>
+    /// <param name="ratingChange">Rating delta for (Radiant, Dire); null when no rating moved.</param>
+    /// <param name="settledBy">Optional note on how the result was decided.</param>
+    public static string MatchResult(
+        MatchSummary match,
+        ulong dotaMatchId,
+        (int Radiant, int Dire)? ratingChange,
+        string? settledBy = null
+    )
     {
         var header = match.WinningTeam switch
         {
             MatchTeam.Radiant => "🏆 **Radiant Victory!**",
             MatchTeam.Dire => "🏆 **Dire Victory!**",
-            _ => "🏁 **Match finished** (not scored)",
+            _ => "🏁 **Match finished** (not scored, no rating change)",
         };
+        if (!string.IsNullOrEmpty(settledBy))
+            header += $" ({settledBy})";
 
-        var radiant = match.Players.Where(p => p.Team == MatchTeam.Radiant).Select(p => p.Username);
-        var dire = match.Players.Where(p => p.Team == MatchTeam.Dire).Select(p => p.Username);
+        string Team(MatchTeam team)
+        {
+            var names = string.Join(
+                ", ",
+                match.Players.Where(p => p.Team == team).Select(p => p.Username)
+            );
+            if (match.WinningTeam is null || ratingChange is not { } change)
+                return names;
+            var delta = team == MatchTeam.Radiant ? change.Radiant : change.Dire;
+            return $"{names} ({FormatDelta(delta)})";
+        }
 
-        return string.Join(
-            "\n",
-            [
-                header,
-                $"Dota match `{dotaMatchId}`",
-                $"**Radiant:** {string.Join(", ", radiant)}",
-                $"**Dire:** {string.Join(", ", dire)}",
-            ]
-        );
+        var lines = new List<string> { header };
+        if (dotaMatchId != 0)
+            lines.Add($"Dota match `{dotaMatchId}`");
+        lines.Add($"**Radiant:** {Team(MatchTeam.Radiant)}");
+        lines.Add($"**Dire:** {Team(MatchTeam.Dire)}");
+        return string.Join("\n", lines);
     }
+
+    /// <summary>"+16", "-16", "±0".</summary>
+    internal static string FormatDelta(int delta) =>
+        delta switch
+        {
+            > 0 => $"+{delta}",
+            < 0 => $"{delta}",
+            _ => "±0",
+        };
 }

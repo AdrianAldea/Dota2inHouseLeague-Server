@@ -59,6 +59,15 @@ public sealed class FakeSteamGcClient(string username) : ISteamGcClient
 
     public ConcurrentQueue<ulong> Invited { get; } = new();
 
+    /// <summary>
+    /// Who the bot last saw off their team slot. Starts as the whole roster when a
+    /// lobby is created; <see cref="SeatAllBut"/> narrows it, launching clears it.
+    /// </summary>
+    public IReadOnlyCollection<ulong> PlayersNotSeated { get; private set; } = [];
+
+    /// <summary>Everyone except <paramref name="steamIds"/> sat down; the game can't launch yet.</summary>
+    public void SeatAllBut(params ulong[] steamIds) => PlayersNotSeated = steamIds;
+
     public IReadOnlyList<CreateLobbyRequest> Created
     {
         get
@@ -104,6 +113,7 @@ public sealed class FakeSteamGcClient(string username) : ISteamGcClient
                 CreatedWhileInAnotherLobby++;
             HostedLobby = req;
             created.Add(req);
+            PlayersNotSeated = [.. req.ExpectedSteamIds];
         }
         return Task.CompletedTask;
     }
@@ -115,7 +125,9 @@ public sealed class FakeSteamGcClient(string username) : ISteamGcClient
     }
 
     /// <summary>Every invited player took a team slot: the bot launches the game.</summary>
-    public void SeatEveryone(string appLobbyId) =>
+    public void SeatEveryone(string appLobbyId)
+    {
+        PlayersNotSeated = [];
         LobbyLaunched?.Invoke(
             this,
             new LobbyLaunchedEventArgs
@@ -125,6 +137,7 @@ public sealed class FakeSteamGcClient(string username) : ISteamGcClient
                 DotaLobbyId = 1,
             }
         );
+    }
 
     /// <summary>The game reached POSTGAME (null winner = not scored, e.g. abandoned).</summary>
     public void EndGame(string appLobbyId, MatchTeam? winner) =>

@@ -16,4 +16,11 @@ public record MyQueueStateResponse
 
     /// <summary>True when the player is marked ready in that lobby.</summary>
     public required bool IsReady { get; init; }
+
+    /// <summary>
+    /// True when the player's lobby has locked: everyone readied and it is now
+    /// starting or playing its match. The player can't leave or unready then, and
+    /// isn't searching any more.
+    /// </summary>
+    public bool InMatch { get; init; }
 }

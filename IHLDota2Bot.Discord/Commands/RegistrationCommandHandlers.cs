@@ -1,3 +1,4 @@
+using IHLDota2Bot.Common;
 using IHLDota2Bot.Common.Requests;
 using IHLDota2Bot.Discord.Clients;
 using IHLDota2Bot.Discord.Enums;
@@ -18,7 +19,7 @@ public sealed class RegisterCommandHandler(ISteamClient steamClient) : IDiscordC
             return;
         }
 
-        if (!ulong.TryParse(context.Parts[1], out var steamId))
+        if (!SteamIds.TryParse(context.Parts[1], out var steamId))
         {
             await context.ReplyAsync(CommandMessages.InvalidSteamId);
             return;
@@ -33,11 +34,11 @@ public sealed class RegisterCommandHandler(ISteamClient steamClient) : IDiscordC
             UserId = authorId,
             Username = context.AuthorUsername ?? string.Empty,
         };
-        var registeredPlayer = await steamClient.RegisterPlayerAsync(request);
+        var attempt = await steamClient.TryRegisterPlayerAsync(request);
 
-        if (registeredPlayer == null)
+        if (attempt.Player is not { } registeredPlayer)
         {
-            await context.ReplyAsync(CommandMessages.RegisterFailed);
+            await context.ReplyAsync(attempt.Error ?? CommandMessages.RegisterFailed);
             return;
         }
 
@@ -60,7 +61,7 @@ public sealed class LinkCommandHandler(ISteamClient steamClient) : IDiscordComma
             return;
         }
 
-        if (!ulong.TryParse(context.Parts[1], out var steamId))
+        if (!SteamIds.TryParse(context.Parts[1], out var steamId))
         {
             await context.ReplyAsync(CommandMessages.InvalidSteamId);
             return;

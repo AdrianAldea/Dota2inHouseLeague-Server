@@ -108,6 +108,10 @@ public sealed class SteamGcClient : ISteamGcClient
         HashSet<ulong> Unseated
     );
 
+    // Expected players missing from a team slot in the latest snapshot of the
+    // hosted lobby (see PlayersNotSeated). Replaced wholesale, never mutated.
+    private IReadOnlyCollection<ulong> playersNotSeated = [];
+
     public event EventHandler<LobbyLaunchedEventArgs>? LobbyLaunched;
     public event EventHandler<MatchCompletedEventArgs>? MatchCompleted;
 
@@ -149,6 +153,7 @@ public sealed class SteamGcClient : ISteamGcClient
     public bool IsRunning => isRunning;
     public bool IsLoggedOn => isLoggedOn;
     public Task GcReady => gcReady.Task;
+    public IReadOnlyCollection<ulong> PlayersNotSeated => playersNotSeated;
 
     public Task<bool> StartAsync()
     {
@@ -250,6 +255,7 @@ public sealed class SteamGcClient : ISteamGcClient
         hasActiveLobby = false;
         activeRoster = null;
         hostedAppLobbyId = null;
+        playersNotSeated = [];
         lobbyTracker.Retire();
     }
 
@@ -317,6 +323,7 @@ public sealed class SteamGcClient : ISteamGcClient
                 : null;
         hostedAppLobbyId = req.AppLobbyId;
         matchResultReported = false;
+        playersNotSeated = [.. req.ExpectedSteamIds];
 
         logger.LogInformation(
             "[{Username}] Sending CMsgPracticeLobbyCreate for lobby {LobbyName}",
@@ -332,15 +339,15 @@ public sealed class SteamGcClient : ISteamGcClient
             game_name = req.LobbyName,
             pass_key = req.LobbyPassword,
             game_mode = (uint)DOTA_GameMode.DOTA_GAMEMODE_AP,
-            server_region = 3,
+            server_region = req.ServerRegion,
         };
 
         steamGameCoordinator.Send(createLobbyMsg, DotaAppId);
         hasActiveLobby = true;
 
-        var message = $"[{username}] Lobby created: {req.LobbyName}";
-        logger.LogInformation("{Message}", message);
-        await discordClient.SendMessageAsync(message);
+        // Log only: the league announces the lobby to players (with teams and
+        // password) once it is set up, and a bot's account name means nothing to them.
+        logger.LogInformation("[{Username}] Lobby created: {LobbyName}", username, req.LobbyName);
     }
 
     public void InvitePlayersToLobby(IList<ulong> steamIds)
@@ -639,6 +646,7 @@ public sealed class SteamGcClient : ISteamGcClient
         activeRoster = null;
         hostedAppLobbyId = null;
         matchResultReported = true;
+        playersNotSeated = [];
         lobbyTracker.Retire();
 
         if (alreadyReported)
@@ -738,6 +746,8 @@ public sealed class SteamGcClient : ISteamGcClient
             steamClient.SteamID?.ConvertToUInt64() ?? 0
         );
 
+        playersNotSeated = [.. check.Missing.Concat(check.OnWrongTeam)];
+
         logger.LogInformation(
             "[{Username}] Lobby update: LobbyId={LobbyId} Missing={Missing} WrongTeam={WrongTeam} Intruders={Intruders} (expected {Expected})",
             username,
@@ -780,6 +790,7 @@ public sealed class SteamGcClient : ISteamGcClient
 
         // Clear before raising so a re-entrant snapshot doesn't re-launch.
         activeRoster = null;
+        playersNotSeated = [];
         LaunchLobby();
         LobbyLaunched?.Invoke(this, args);
     }

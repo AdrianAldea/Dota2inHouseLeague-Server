@@ -36,6 +36,10 @@ public static class PlayerEndpoints
                 {
                     return Results.Conflict(new { error = ex.Message });
                 }
+                catch (InvalidSteamIdException ex)
+                {
+                    return Results.BadRequest(new { error = ex.Message });
+                }
                 catch (Exception ex)
                 {
                     log.LogError(ex, "Error: {Action}", "register player");

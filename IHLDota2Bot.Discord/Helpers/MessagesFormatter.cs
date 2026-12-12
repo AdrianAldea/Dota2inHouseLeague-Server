@@ -36,7 +36,7 @@ public static class MessagesFormatter
         {
             var winRate = entry.MatchesPlayed == 0 ? "—" : $"{entry.WinRate * 100:F0}%";
             sb.AppendLine(
-                $"`#{entry.Rank, 2}` **{entry.Username}** · `{entry.Rating}` MMR · `{entry.Wins}-{entry.Losses}` ({winRate})"
+                $"`#{entry.Rank, 2}` **{entry.Username}** · `{entry.Rating}` rating · `{entry.Wins}-{entry.Losses}` ({winRate})"
             );
         }
         return sb.ToString();
@@ -80,6 +80,19 @@ public static class MessagesFormatter
         if (viewerTeam.HasValue)
             sb.AppendLine($"Your team: **{viewerTeam}**");
 
+        // While a match is open, show where the result reports stand, so players can
+        // see whether the other team still has to confirm.
+        if (match.Status == MatchStatus.InProgress)
+        {
+            var radiantVotes = match.Players.Count(p => p.ReportedWinner == MatchTeam.Radiant);
+            var direVotes = match.Players.Count(p => p.ReportedWinner == MatchTeam.Dire);
+            sb.AppendLine(
+                radiantVotes + direVotes == 0
+                    ? "Result reports: none yet (`!report radiant|dire` once the game is over)"
+                    : $"Result reports: Radiant `{radiantVotes}` · Dire `{direVotes}`"
+            );
+        }
+
         sb.AppendLine();
         sb.AppendLine("**Radiant**");
         foreach (var p in match.Players.Where(p => p.Team == MatchTeam.Radiant))
@@ -121,9 +134,8 @@ public static class MessagesFormatter
         sb.AppendLine(
             $"Lobby: `{status.CurrentLobbyPlayerCount}/{status.PlayersPerLobby}` · Ready: `{status.PlayersReady}/{status.CurrentLobbyPlayerCount}`"
         );
-        sb.AppendLine(
-            $"Registered: `{status.TotalRegistered}` · Waiting (not in lobby): `{status.WaitingPlayers}`"
-        );
+        if (status.LobbiesInProgress > 0)
+            sb.AppendLine($"Games starting or in progress: `{status.LobbiesInProgress}`");
         if (status.ReadyCheckDeadline is { } deadline)
         {
             // Discord renders <t:unix:R> as a live relative time ("in 4 minutes").

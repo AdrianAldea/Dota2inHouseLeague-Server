@@ -15,6 +15,16 @@ public interface ISteamClient
         RegisterPlayerRequest request,
         CancellationToken cancellationToken = default
     );
+
+    /// <summary>
+    /// Like <see cref="RegisterPlayerAsync"/>, but when the Game Manager refuses the
+    /// registration (Steam ID taken, not a valid account) it returns the reason so the
+    /// player can fix it, instead of a bare failure.
+    /// </summary>
+    Task<RegistrationAttempt> TryRegisterPlayerAsync(
+        RegisterPlayerRequest request,
+        CancellationToken cancellationToken = default
+    );
     Task<QueueOperationResponse?> JoinQueueAsync(
         ulong id,
         CancellationToken cancellationToken = default
@@ -117,3 +127,9 @@ public interface ISteamClient
         CancellationToken cancellationToken = default
     );
 }
+
+/// <summary>
+/// Outcome of <see cref="ISteamClient.TryRegisterPlayerAsync"/>: the registered player,
+/// or the Game Manager's reason for refusing (null with no player means it was unreachable).
+/// </summary>
+public sealed record RegistrationAttempt(RegisteredPlayer? Player, string? Error);
