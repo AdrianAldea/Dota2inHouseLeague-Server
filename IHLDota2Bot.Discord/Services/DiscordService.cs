@@ -384,7 +384,7 @@ public class DiscordService : IHostedService, IAsyncDisposable
 
         if (discordClient.GetChannel(options.ChannelId) is IMessageChannel channel)
         {
-            await channel.SendMessageAsync(message);
+            await channel.SendMessageAsync(message, allowedMentions: MessageMentions.UsersOnly);
         }
         else
         {

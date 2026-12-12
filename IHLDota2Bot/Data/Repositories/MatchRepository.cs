@@ -109,8 +109,7 @@ public class MatchRepository : IMatchRepository
         CancellationToken cancellationToken = default
     )
     {
-        if (top <= 0)
-            top = 5;
+        top = top <= 0 ? 5 : Math.Min(top, LeagueConstants.MaxRecentMatches);
 
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
 

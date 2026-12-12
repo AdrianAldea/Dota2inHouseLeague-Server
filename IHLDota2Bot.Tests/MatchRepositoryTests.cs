@@ -598,4 +598,24 @@ public class MatchRepositoryTests
         Assert.Equal(1UL, recent.UserId);
         Assert.All(recent.Matches, m => Assert.Equal(MatchStatus.Completed, m.Status));
     }
+
+    [Fact]
+    public async Task GetRecentMatchesForPlayer_NeverReturnsMoreThanTheCap()
+    {
+        var factory = InMemoryDb.CreateFactory();
+        var repo = new MatchRepository(factory.Object);
+        await SeedPlayersAsync(factory, Player(1), Player(2));
+        for (var i = 0; i < LeagueConstants.MaxRecentMatches + 5; i++)
+        {
+            await repo.CreateMatchAsync(
+                $"lobby-{i}",
+                [(1UL, MatchTeam.Radiant), (2UL, MatchTeam.Dire)]
+            );
+            await repo.CompleteMatchByLobbyAsync($"lobby-{i}", MatchTeam.Radiant);
+        }
+
+        var recent = await repo.GetRecentMatchesForPlayerAsync(1, top: int.MaxValue);
+
+        Assert.Equal(LeagueConstants.MaxRecentMatches, recent.Count);
+    }
 }

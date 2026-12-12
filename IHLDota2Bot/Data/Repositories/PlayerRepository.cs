@@ -234,8 +234,7 @@ public class PlayerRepository : IPlayerRepository
         CancellationToken cancellationToken = default
     )
     {
-        if (topN <= 0)
-            topN = 10;
+        topN = topN <= 0 ? 10 : Math.Min(topN, LeagueConstants.MaxLeaderboardTop);
 
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
 

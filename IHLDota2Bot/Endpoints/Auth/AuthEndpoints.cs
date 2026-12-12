@@ -148,19 +148,37 @@ public static class AuthEndpoints
                     if (string.IsNullOrEmpty(steamId) || !ulong.TryParse(steamId, out var id))
                         return Results.Unauthorized();
 
-                    var username = string.IsNullOrWhiteSpace(req.Username)
-                        ? $"Player{steamId[^Math.Min(4, steamId.Length)..]}"
-                        : req.Username.Trim();
+                    // The name is posted to the league's Discord channel, so it must
+                    // not be able to ping anyone or break the message (PlayerNames).
+                    string username;
+                    if (string.IsNullOrWhiteSpace(req.Username))
+                        username = $"Player{steamId[^Math.Min(4, steamId.Length)..]}";
+                    else if (!PlayerNames.TryNormalize(req.Username, out username, out var error))
+                        return Results.BadRequest(new { error });
 
-                    await svc.RegisterPlayerAsync(
-                        new RegisterPlayerRequest
-                        {
-                            SteamId = id,
-                            UserId = id,
-                            Username = username,
-                        },
-                        ct
-                    );
+                    try
+                    {
+                        await svc.RegisterPlayerAsync(
+                            new RegisterPlayerRequest
+                            {
+                                SteamId = id,
+                                UserId = id,
+                                Username = username,
+                            },
+                            ct
+                        );
+                    }
+                    catch (SteamIdTakenException)
+                    {
+                        // Someone already linked this Steam id to their account through
+                        // Discord's !register. An admin has to sort out who owns it.
+                        return Results.Conflict(
+                            new
+                            {
+                                error = "This Steam account is already linked to another league player. Ask a league admin for help.",
+                            }
+                        );
+                    }
 
                     var profile = await svc.GetPlayerStatsAsync(id, ct);
                     var token = tokens.CreateToken(id, steamId, username, registered: true);

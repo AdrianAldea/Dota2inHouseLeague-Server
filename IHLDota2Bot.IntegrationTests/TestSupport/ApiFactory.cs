@@ -37,12 +37,27 @@ public class ApiFactory : WebApplicationFactory<Dota2Service>
 {
     // Private root → each ApiFactory instance gets its own isolated database, so
     // tests running against separate factories never see each other's data.
-    private readonly InMemoryDatabaseRoot dbRoot = new();
+    private readonly InMemoryDatabaseRoot dbRoot;
 
     private static readonly string? SqlServer = Environment.GetEnvironmentVariable(
         "IHL_TEST_SQLSERVER"
     );
-    private readonly string sqlDatabase = $"ihl_itest_{Guid.NewGuid():N}";
+    private readonly string sqlDatabase;
+    private readonly bool ownsDatabase;
+
+    public ApiFactory()
+        : this(TestDatabase.CreateNew(), ownsDatabase: true) { }
+
+    /// <summary>
+    /// Boots against <paramref name="database"/>, which another factory may share (an
+    /// API restart: a second factory over the first one's data). Only the owner drops it.
+    /// </summary>
+    protected ApiFactory(TestDatabase database, bool ownsDatabase)
+    {
+        dbRoot = database.InMemoryRoot;
+        sqlDatabase = database.SqlName;
+        this.ownsDatabase = ownsDatabase;
+    }
 
     /// <summary>Extra settings for a derived factory (e.g. short league timeouts).</summary>
     protected virtual void ConfigureSettings(IWebHostBuilder builder) { }
@@ -116,7 +131,7 @@ public class ApiFactory : WebApplicationFactory<Dota2Service>
 
     public override async ValueTask DisposeAsync()
     {
-        if (SqlServer is { Length: > 0 })
+        if (ownsDatabase && SqlServer is { Length: > 0 })
         {
             try
             {
@@ -133,4 +148,10 @@ public class ApiFactory : WebApplicationFactory<Dota2Service>
         await base.DisposeAsync();
         GC.SuppressFinalize(this);
     }
+}
+
+/// <summary>Where an <see cref="ApiFactory"/> keeps its data, so two factories can share it.</summary>
+public sealed record TestDatabase(InMemoryDatabaseRoot InMemoryRoot, string SqlName)
+{
+    public static TestDatabase CreateNew() => new(new(), $"ihl_itest_{Guid.NewGuid():N}");
 }

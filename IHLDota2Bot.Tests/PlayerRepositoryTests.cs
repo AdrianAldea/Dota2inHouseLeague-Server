@@ -176,6 +176,27 @@ public class PlayerRepositoryTests
     }
 
     [Fact]
+    public async Task GetLeaderboard_NeverReturnsMoreThanTheCap()
+    {
+        var factory = InMemoryDb.CreateFactory();
+        var repo = new PlayerRepository(factory.Object);
+        await using (var ctx = await factory.NewContextAsync())
+        {
+            ctx.Players.AddRange(
+                Enumerable
+                    .Range(1, LeagueConstants.MaxLeaderboardTop + 10)
+                    .Select(i => Player((ulong)i, $"p{i}", rating: 1000 + i))
+            );
+            await ctx.SaveChangesAsync();
+        }
+
+        var board = await repo.GetLeaderboardAsync(int.MaxValue);
+
+        Assert.Equal(LeagueConstants.MaxLeaderboardTop, board.Entries.Count);
+        Assert.Equal(LeagueConstants.MaxLeaderboardTop, board.TopN);
+    }
+
+    [Fact]
     public async Task GetLeaderboard_RespectsTopN()
     {
         var factory = InMemoryDb.CreateFactory();

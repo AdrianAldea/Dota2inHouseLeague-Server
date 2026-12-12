@@ -210,7 +210,7 @@ public class Dota2ServiceTests
             .ReturnsAsync(RegisteredPlayer(2, username: "owner"));
         var svc = CreateService(playerRepo: playerRepo.Object);
 
-        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+        await Assert.ThrowsAsync<SteamIdTakenException>(() =>
             svc.RegisterPlayerAsync(
                 new RegisterPlayerRequest
                 {

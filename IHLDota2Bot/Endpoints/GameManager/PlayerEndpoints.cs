@@ -21,17 +21,27 @@ public static class PlayerEndpoints
     {
         service.MapPost(
             "/register",
-            (
+            async (
                 IDota2Service svc,
                 ILogger<Dota2Service> log,
                 [FromBody] RegisterPlayerRequest req,
                 CancellationToken ct
             ) =>
-                EndpointHelpers.TryOkAsync(
-                    log,
-                    "register player",
-                    () => svc.RegisterPlayerAsync(req, ct)
-                )
+            {
+                try
+                {
+                    return Results.Ok(await svc.RegisterPlayerAsync(req, ct));
+                }
+                catch (SteamIdTakenException ex)
+                {
+                    return Results.Conflict(new { error = ex.Message });
+                }
+                catch (Exception ex)
+                {
+                    log.LogError(ex, "Error: {Action}", "register player");
+                    return Results.StatusCode(500);
+                }
+            }
         );
 
         group.MapGet(
