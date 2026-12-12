@@ -18,6 +18,12 @@ namespace IHLDota2Bot;
 /// fresh, empty lobby opens in its place, so players can keep queueing while the
 /// previous lobby is launching or its match is running. A new lobby only ever
 /// contains players who explicitly joined it.
+///
+/// Ready check: when the open lobby fills, its players have
+/// <see cref="ReadyCheckTimeout"/> to ready up. <see cref="ExpireReadyCheck"/>
+/// (run by the lobby sweep) then removes whoever still isn't ready, so one absent
+/// player can't hold the lobby forever; ready players keep their seat and the
+/// lobby refills from new joins.
 /// </summary>
 public class LobbyQueue
 {
@@ -25,10 +31,19 @@ public class LobbyQueue
     private readonly List<Lobby> lobbies = [];
     private readonly Lock lockObject = new();
     private readonly ILogger<LobbyQueue> logger;
+    private readonly TimeProvider timeProvider;
     private Lobby currentLobby;
 
     /// <summary>Players required to fill a lobby (configurable via <c>League:PlayersPerLobby</c>).</summary>
     public int PlayersPerLobby { get; }
+
+    /// <summary>
+    /// How long a full lobby waits for everyone to ready (<c>League:ReadyCheckTimeout</c>).
+    /// Zero or negative turns the ready check off.
+    /// </summary>
+    public TimeSpan ReadyCheckTimeout { get; }
+
+    private bool ReadyCheckEnabled => ReadyCheckTimeout > TimeSpan.Zero;
 
     public event EventHandler<LobbyCreatedEventArgs>? LobbyCreated;
     public event EventHandler<PlayerJoinedEventArgs>? PlayerJoined;
@@ -40,16 +55,26 @@ public class LobbyQueue
     public event EventHandler<LobbyReadyEventArgs>? LobbyReady;
     public event EventHandler<LobbyResetEventArgs>? LobbyReset;
     public event EventHandler<LobbyFinishedEventArgs>? LobbyFinished;
+    public event EventHandler<ReadyCheckExpiredEventArgs>? ReadyCheckExpired;
 
-    public LobbyQueue(ILogger<LobbyQueue> logger, IOptions<LeagueOptions> leagueOptions)
+    public LobbyQueue(
+        ILogger<LobbyQueue> logger,
+        IOptions<LeagueOptions> leagueOptions,
+        TimeProvider timeProvider
+    )
     {
         ArgumentNullException.ThrowIfNull(logger);
         ArgumentNullException.ThrowIfNull(leagueOptions);
+        ArgumentNullException.ThrowIfNull(timeProvider);
 
         this.logger = logger;
+        this.timeProvider = timeProvider;
         PlayersPerLobby = leagueOptions.Value.PlayersPerLobby;
+        ReadyCheckTimeout = leagueOptions.Value.ReadyCheckTimeout;
         currentLobby = CreateLobbyUnlocked();
     }
+
+    private DateTime UtcNow => timeProvider.GetUtcNow().UtcDateTime;
 
     public Task<QueueOperationResponse> JoinQueueAsync(
         ulong userId,
@@ -58,7 +83,7 @@ public class LobbyQueue
     )
     {
         bool added = false;
-        bool lobbyFull = false;
+        List<Player>? notReadyWhenFull = null;
         Player? player;
         Lobby joinedLobby;
         string message;
@@ -74,7 +99,7 @@ public class LobbyQueue
                     UserId = userId,
                     Username = username,
                     SteamId = steamId,
-                    RegisteredAt = DateTime.UtcNow,
+                    RegisteredAt = UtcNow,
                 };
                 registeredPlayers.Add(player);
             }
@@ -109,8 +134,9 @@ public class LobbyQueue
                 if (currentLobby.Players.Count == PlayersPerLobby)
                 {
                     currentLobby.State = LobbyState.Waiting;
-                    lobbyFull = true;
+                    notReadyWhenFull = currentLobby.Players.Where(p => !p.IsReady).ToList();
                 }
+                RefreshReadyCheckUnlocked(currentLobby);
 
                 message =
                     $"{username} joined the queue ({currentLobby.Players.Count}/{PlayersPerLobby})";
@@ -123,8 +149,11 @@ public class LobbyQueue
                 new PlayerJoinedEventArgs { Player = player, Lobby = joinedLobby }
             );
 
-        if (lobbyFull)
-            LobbyFull?.Invoke(this, new LobbyFullEventArgs { Lobby = joinedLobby });
+        if (notReadyWhenFull != null)
+            LobbyFull?.Invoke(
+                this,
+                new LobbyFullEventArgs { Lobby = joinedLobby, NotReadyPlayers = notReadyWhenFull }
+            );
 
         logger.LogInformation("{Message}", message);
         return Task.FromResult(new QueueOperationResponse { Success = added, Message = message });
@@ -156,6 +185,8 @@ public class LobbyQueue
             {
                 lobby = lobbies.FirstOrDefault(l => l.Id == player.CurrentLobbyId);
                 lobby?.Players.Remove(player);
+                if (lobby != null)
+                    RefreshReadyCheckUnlocked(lobby);
                 player.CurrentLobbyId = null;
                 player.IsReady = false;
                 removed = true;
@@ -226,6 +257,8 @@ public class LobbyQueue
             {
                 lobby = lobbies.FirstOrDefault(l => l.Id == player.CurrentLobbyId);
                 lobby?.Players.Remove(player);
+                if (lobby != null)
+                    RefreshReadyCheckUnlocked(lobby);
                 player.CurrentLobbyId = null;
                 player.IsReady = false;
                 kicked = true;
@@ -291,6 +324,7 @@ public class LobbyQueue
             }
             currentLobby.Players.Clear();
             currentLobby.State = LobbyState.Waiting;
+            currentLobby.ReadyCheckStartedAt = null;
             resetLobby = currentLobby;
         }
 
@@ -316,6 +350,8 @@ public class LobbyQueue
             {
                 var lobby = lobbies.FirstOrDefault(l => l.Id == player.CurrentLobbyId);
                 lobby?.Players.Remove(player);
+                if (lobby != null)
+                    RefreshReadyCheckUnlocked(lobby);
             }
 
             registeredPlayers.Remove(player);
@@ -347,6 +383,7 @@ public class LobbyQueue
                 PlayersReady = currentLobby.Players.Count(p => p.IsReady),
                 TotalRegistered = registeredPlayers.Count,
                 WaitingPlayers = registeredPlayers.Count(p => p.CurrentLobbyId == null),
+                ReadyCheckDeadline = currentLobby.ReadyCheckStartedAt + ReadyCheckTimeout,
                 Players = currentLobby
                     .Players.Select(p => new QueuePlayerSummary
                     {
@@ -431,6 +468,86 @@ public class LobbyQueue
         return Task.FromResult(new QueueOperationResponse { Success = changed, Message = message });
     }
 
+    /// <summary>
+    /// Enforces the ready check on the open lobby. Once it has been full for
+    /// <see cref="ReadyCheckTimeout"/> without everyone readying, the players who
+    /// aren't ready are removed (free to !join again) and <see cref="ReadyCheckExpired"/>
+    /// is raised. Ready players keep their seat and ready state, and the lobby
+    /// stays open to refill; refilling it starts a fresh ready check. Returns the
+    /// removed players, or an empty list when nothing expired or the check is off.
+    /// Called periodically by the lobby sweep.
+    /// </summary>
+    public IReadOnlyList<Player> ExpireReadyCheck()
+    {
+        if (!ReadyCheckEnabled)
+            return [];
+
+        Lobby lobby;
+        List<Player> removed;
+        int remaining;
+
+        lock (lockObject)
+        {
+            lobby = currentLobby;
+            if (
+                lobby.ReadyCheckStartedAt is not { } startedAt
+                || UtcNow - startedAt < ReadyCheckTimeout
+            )
+                return [];
+
+            // A full lobby locks the moment its last player readies, so a full open
+            // lobby always has someone who isn't ready.
+            removed = lobby.Players.Where(p => !p.IsReady).ToList();
+            foreach (var player in removed)
+            {
+                lobby.Players.Remove(player);
+                player.CurrentLobbyId = null;
+                player.IsReady = false;
+            }
+            RefreshReadyCheckUnlocked(lobby);
+            remaining = lobby.Players.Count;
+        }
+
+        if (removed.Count == 0)
+            return removed;
+
+        ReadyCheckExpired?.Invoke(
+            this,
+            new ReadyCheckExpiredEventArgs
+            {
+                Lobby = lobby,
+                RemovedPlayers = removed,
+                RemainingPlayerCount = remaining,
+            }
+        );
+        logger.LogInformation(
+            "Ready check for lobby {LobbyId} expired after {Timeout}; removed {Removed} ({Remaining}/{Capacity} left)",
+            lobby.Id,
+            ReadyCheckTimeout,
+            string.Join(", ", removed.Select(p => p.Username)),
+            remaining,
+            PlayersPerLobby
+        );
+        return removed;
+    }
+
+    /// <summary>
+    /// Keeps <see cref="Lobby.ReadyCheckStartedAt"/> in step with the lobby's seats:
+    /// starts the clock when an open lobby becomes full (and the check is on), and
+    /// clears it as soon as a seat frees up or the lobby leaves the queue.
+    /// </summary>
+    private void RefreshReadyCheckUnlocked(Lobby lobby)
+    {
+        if (
+            !ReadyCheckEnabled
+            || lobby.State != LobbyState.Waiting
+            || lobby.Players.Count < PlayersPerLobby
+        )
+            lobby.ReadyCheckStartedAt = null;
+        else
+            lobby.ReadyCheckStartedAt ??= UtcNow;
+    }
+
     private bool CheckLobbyAllReadyUnlocked(string lobbyId)
     {
         var lobby = lobbies.FirstOrDefault(l => l.Id == lobbyId);
@@ -504,7 +621,8 @@ public class LobbyQueue
     private Lobby? SettleUnlocked(Lobby lobby)
     {
         lobby.State = LobbyState.Finished;
-        lobby.FinishedAt = DateTime.UtcNow;
+        lobby.FinishedAt = UtcNow;
+        lobby.ReadyCheckStartedAt = null;
 
         foreach (var player in lobby.Players)
         {
@@ -531,6 +649,7 @@ public class LobbyQueue
     private Lobby LockAndRotateUnlocked(Lobby lobby)
     {
         lobby.State = LobbyState.Ready;
+        lobby.ReadyCheckStartedAt = null;
         if (ReferenceEquals(lobby, currentLobby))
             currentLobby = CreateLobbyUnlocked();
         return currentLobby;
@@ -558,7 +677,7 @@ public class LobbyQueue
             Id = Guid.NewGuid().ToString(),
             Players = [],
             State = LobbyState.Waiting,
-            CreatedAt = DateTime.UtcNow,
+            CreatedAt = UtcNow,
         };
         lobbies.Add(lobby);
         return lobby;

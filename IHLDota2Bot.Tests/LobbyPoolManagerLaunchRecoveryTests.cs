@@ -25,6 +25,24 @@ public class LobbyPoolManagerLaunchRecoveryTests
     private static readonly TimeSpan BotWait = TimeSpan.FromMinutes(15);
     private static readonly TimeSpan StartTimeout = TimeSpan.FromMinutes(10);
     private static readonly TimeSpan RetryDelay = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan ReadyTimeout = TimeSpan.FromMinutes(5);
+
+    /// <summary>Captures every message the manager posts to the Discord channel.</summary>
+    private sealed class RecordingDiscordHandler(
+        System.Collections.Concurrent.ConcurrentQueue<string> sink
+    ) : HttpMessageHandler
+    {
+        protected override async Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request,
+            CancellationToken cancellationToken
+        )
+        {
+            var body = await request.Content!.ReadAsStringAsync(cancellationToken);
+            using var json = System.Text.Json.JsonDocument.Parse(body);
+            sink.Enqueue(json.RootElement.GetProperty("message").GetString()!);
+            return new HttpResponseMessage(System.Net.HttpStatusCode.OK);
+        }
+    }
 
     private sealed class Harness
     {
@@ -36,6 +54,7 @@ public class LobbyPoolManagerLaunchRecoveryTests
         public LobbyQueue Queue { get; }
         public LobbyPoolManager Manager { get; }
         public bool BotLoggedOn { get; set; } = true;
+        public System.Collections.Concurrent.ConcurrentQueue<string> Discord { get; } = new();
         public int CreateLobbyFailuresLeft { get; set; }
 
         public Harness()
@@ -84,18 +103,24 @@ public class LobbyPoolManagerLaunchRecoveryTests
                 BotWaitTimeout = BotWait,
                 LobbyStartTimeout = StartTimeout,
                 LaunchRetryDelay = RetryDelay,
+                ReadyCheckTimeout = ReadyTimeout,
             };
 
             var httpClientFactory = new Mock<IHttpClientFactory>();
             httpClientFactory
                 .Setup(f => f.CreateClient(It.IsAny<string>()))
-                .Returns(new HttpClient());
+                .Returns(
+                    new HttpClient(new RecordingDiscordHandler(Discord))
+                    {
+                        BaseAddress = new Uri("http://discord.test/"),
+                    }
+                );
             var discord = new DiscordClient(
                 httpClientFactory.Object,
                 Mock.Of<ILogger<DiscordClient>>()
             );
 
-            Queue = new LobbyQueue(Mock.Of<ILogger<LobbyQueue>>(), Options.Create(options));
+            Queue = new LobbyQueue(Mock.Of<ILogger<LobbyQueue>>(), Options.Create(options), Clock);
             Manager = new LobbyPoolManager(
                 Accounts,
                 Queue,
@@ -362,5 +387,75 @@ public class LobbyPoolManagerLaunchRecoveryTests
         Assert.True(h.HasSession(lobby));
         h.Bot.Verify(c => c.LeaveActiveLobbyAsync(), Times.Never);
         Assert.Equal(0, h.MatchesCancelled(lobby));
+    }
+
+    // ── Bug 4: a full lobby waits forever on a player who never readies ───────
+
+    [Fact]
+    public async Task LobbyFull_PingsPlayersWhoMustReady_WithTheDeadline()
+    {
+        var h = new Harness();
+        await h.Manager.JoinQueueAsync(1, "p1", "76561198000000001");
+        await h.Manager.MarkPlayerReadyAsync(1);
+
+        await h.Manager.JoinQueueAsync(2, "p2", "76561198000000002");
+
+        await Eventually(
+            () => h.Discord.Any(m => m.Contains("is full")),
+            "lobby-full announcement"
+        );
+        var full = h.Discord.Single(m => m.Contains("is full"));
+        Assert.Contains("<@2>", full);
+        Assert.DoesNotContain("<@1>", full);
+        Assert.Contains("5 minutes", full);
+    }
+
+    [Fact]
+    public async Task Sweep_BeforeReadyTimeout_KeepsEveryoneSeated()
+    {
+        var h = new Harness();
+        await h.Manager.JoinQueueAsync(1, "p1", "76561198000000001");
+        await h.Manager.JoinQueueAsync(2, "p2", "76561198000000002");
+
+        h.Clock.Advance(ReadyTimeout - TimeSpan.FromSeconds(1));
+        await h.Manager.SweepAsync();
+
+        Assert.Equal(2, h.Manager.GetQueueStatus().CurrentLobbyPlayerCount);
+        Assert.True(h.Manager.GetPlayerQueueState(2).InQueue);
+    }
+
+    [Fact]
+    public async Task Sweep_AfterReadyTimeout_RemovesPlayerWhoNeverReadied_AndLobbyRefills()
+    {
+        var h = new Harness();
+        await h.AddBotAccountAsync();
+        await h.Manager.JoinQueueAsync(1, "p1", "76561198000000001");
+        await h.Manager.MarkPlayerReadyAsync(1);
+        await h.Manager.JoinQueueAsync(2, "afk", "76561198000000002");
+
+        h.Clock.Advance(ReadyTimeout);
+        await h.Manager.SweepAsync();
+
+        // The absent player is out; the ready one keeps their seat.
+        var status = h.Manager.GetQueueStatus();
+        var seated = Assert.Single(status.Players);
+        Assert.Equal("p1", seated.Username);
+        Assert.True(seated.IsReady);
+        Assert.False(h.Manager.GetPlayerQueueState(2).InQueue);
+        await Eventually(
+            () => h.Discord.Any(m => m.Contains("<@2>") && m.Contains("Removed")),
+            "ready-check removal announced"
+        );
+        Assert.Equal(0, h.MatchesCreated());
+
+        // Someone else takes the seat, readies, and the lobby launches with them.
+        Lobby? locked = null;
+        h.Queue.LobbyReady += (_, e) => locked = e.Lobby;
+        Assert.True((await h.Manager.JoinQueueAsync(3, "p3", "76561198000000003")).Success);
+        await h.Manager.MarkPlayerReadyAsync(3);
+
+        Assert.NotNull(locked);
+        Assert.Equal([1UL, 3UL], locked!.Players.Select(p => p.UserId).Order());
+        await Eventually(() => h.HasSession(locked.Id), "refilled lobby launched");
     }
 }

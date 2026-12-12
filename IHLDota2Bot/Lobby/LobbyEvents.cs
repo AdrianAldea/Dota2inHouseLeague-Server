@@ -43,6 +43,24 @@ public class PlayerKickedEventArgs : EventArgs
 public class LobbyFullEventArgs : EventArgs
 {
     public required Lobby Lobby { get; set; }
+
+    /// <summary>Players who still have to ready up, captured when the lobby filled.</summary>
+    public IReadOnlyList<Player> NotReadyPlayers { get; init; } = [];
+}
+
+/// <summary>
+/// Raised when the open lobby stayed full for <see cref="LobbyQueue.ReadyCheckTimeout"/>
+/// without everyone readying, and the players who weren't ready were removed.
+/// </summary>
+public class ReadyCheckExpiredEventArgs : EventArgs
+{
+    public required Lobby Lobby { get; init; }
+
+    /// <summary>The players removed for not readying in time.</summary>
+    public required IReadOnlyList<Player> RemovedPlayers { get; init; }
+
+    /// <summary>Players still seated (all of them ready) after the removal.</summary>
+    public required int RemainingPlayerCount { get; init; }
 }
 
 public class LobbyReadyEventArgs : EventArgs

@@ -68,7 +68,11 @@ public class Dota2ServiceTests
 
         return new LobbyPoolManager(
             new SteamAccountPool(Mock.Of<ILogger<SteamAccountPool>>()),
-            new LobbyQueue(Mock.Of<ILogger<LobbyQueue>>(), Options.Create(new LeagueOptions())),
+            new LobbyQueue(
+                Mock.Of<ILogger<LobbyQueue>>(),
+                Options.Create(new LeagueOptions()),
+                TimeProvider.System
+            ),
             discord,
             matchRepo,
             PlayerRepositoryStubs.Empty(),
