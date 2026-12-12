@@ -366,7 +366,13 @@ Contributions are welcome! Please ensure:
 
 ## 📄 License
 
-This project is currently not licensed. Please contact the repository owner for licensing information.
+Copyright (c) 2026 Adrian Aldea. All rights reserved.
+
+This project is **source-available, not open source**. You may read the code and
+run it locally for evaluation, testing and invited contributions. Copying,
+redistributing, commercial use, and hosting or offering a league service based on
+this code are **not** permitted without written permission. Contributions are
+assigned to the owner. See the [`LICENSE`](LICENSE) file for the full terms.
 
 ## 📞 Support & Contact
 

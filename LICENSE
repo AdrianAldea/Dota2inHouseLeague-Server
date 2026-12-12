@@ -1,0 +1,105 @@
+Dota 2 In-House League (IHL) - Source-Available License
+
+Copyright (c) 2026 Adrian Aldea. All rights reserved.
+
+This software and its source code, documentation and related files
+(the "Software") are the property of Adrian Aldea (the "Owner"). The Software
+is made available for viewing and evaluation only, under the terms below.
+By accessing, copying, running or contributing to the Software you agree to
+these terms. If you do not agree, do not access or use the Software.
+
+1. PERMITTED USE
+
+You may, free of charge and without a separate agreement:
+
+  a) read and study the source code;
+  b) build and run the Software on your own computer for the sole purpose of
+     evaluating or testing it, or of preparing a contribution to it, as
+     invited by the Owner;
+  c) take part in test sessions of the Software run by the Owner.
+
+2. RESTRICTIONS
+
+Unless you have the Owner's prior written permission, you may NOT:
+
+  a) copy, reproduce, publish, upload or redistribute the Software, in whole
+     or in part, in source or binary form;
+  b) modify the Software or create derivative works, other than private
+     modifications made under section 1(b);
+  c) use the Software, or any part of it, for any commercial purpose;
+  d) host, operate or offer the Software, or a service based on or derived
+     from it (including any Dota 2 league, ladder, matchmaking or lobby
+     service), to any third party, whether for money or free of charge;
+  e) sublicense, sell, rent, lease or otherwise transfer the Software or any
+     rights in it;
+  f) remove or alter copyright, license or attribution notices;
+  g) use the Software or any part of it to train, fine-tune or build a
+     competing product;
+  h) publish credentials, API keys, Steam accounts or other secrets obtained
+     through the Software or its documentation.
+
+3. ACCESS
+
+The Owner may grant, limit or withdraw access to the repository and to any
+hosted instance of the Software at any time and for any reason. Access to the
+repository does not grant any right beyond those in section 1.
+
+4. CONTRIBUTIONS
+
+If you submit code, documentation, designs, bug reports or any other material
+to the Software (a "Contribution"), you agree that:
+
+  a) you have the right to submit it, and it is your own original work, or you
+     have permission to submit it;
+  b) you assign to the Owner all rights, title and interest in the
+     Contribution, or, where assignment is not possible under applicable law,
+     you grant the Owner a perpetual, worldwide, irrevocable, royalty-free,
+     transferable and sublicensable license to use, modify, distribute and
+     commercialize the Contribution in any way;
+  c) a Contribution does not by itself give you any ownership of, or any
+     share in the revenue of, the Software. Any revenue share, partnership
+     or other payment is only owed under a separate written agreement signed
+     by the Owner.
+
+5. THIRD-PARTY COMPONENTS AND TRADEMARKS
+
+The Software uses third-party libraries and services (for example .NET,
+Angular, Avalonia, SteamKit2, Discord.Net and the Steam and Dota 2 services),
+which remain under their own licenses and terms. Nothing in this license
+changes those terms. Dota 2 and Steam are trademarks of Valve Corporation.
+The Software is not affiliated with, endorsed by or sponsored by Valve
+Corporation, Discord Inc. or FACEIT. You are responsible for complying with
+the terms of those services when you use the Software.
+
+6. NO WARRANTY
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NON-INFRINGEMENT.
+
+7. LIMITATION OF LIABILITY
+
+TO THE MAXIMUM EXTENT PERMITTED BY LAW, THE OWNER SHALL NOT BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
+OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR ITS USE,
+INCLUDING ANY LOSS OF DATA, ACCOUNTS OR ACCESS TO THIRD-PARTY SERVICES.
+
+8. TERMINATION
+
+Your rights under this license end automatically if you breach any of its
+terms, or when the Owner withdraws your access. On termination you must stop
+using the Software and delete all copies in your possession. Sections 2, 4, 5,
+6, 7 and 9 survive termination.
+
+9. GENERAL
+
+If any provision of this license is held unenforceable, the rest remains in
+effect. This license is governed by the laws of Romania, and the courts of
+Romania have jurisdiction, without prejudice to any mandatory consumer rights
+you may have under the law of your country.
+
+10. PERMISSIONS AND CONTACT
+
+To ask for any permission not granted here (for example commercial use,
+hosting, a partnership or a different license), contact the Owner through the
+GitHub profile https://github.com/AdrianAldea.
