@@ -60,4 +60,8 @@ internal static class GameManagerApiRoutes
     public const string ResetQueue = $"{Base}/admin/reset_queue";
     public const string AddAccount = $"{Base}/admin/add_account";
     public const string PoolStatus = $"{Base}/admin/pool_status";
+
+    /// <param name="result"><c>radiant</c>, <c>dire</c> or <c>cancel</c>.</param>
+    public static string SettleMatch(Guid matchId, string result) =>
+        $"{Base}/admin/match/{matchId}/settle/{Uri.EscapeDataString(result)}";
 }

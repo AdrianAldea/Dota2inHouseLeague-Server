@@ -108,6 +108,26 @@ public class SteamClientTests
     }
 
     [Fact]
+    public async Task SettleMatch_PostsToAdminSettleRoute()
+    {
+        var http = MockHttp.ReturningJson(
+            new QueueOperationResponse { Success = true, Message = "settled" }
+        );
+        var client = Create(http);
+        var matchId = Guid.Parse("6f9619ff-8b86-d011-b42d-00cf4fc964ff");
+
+        var result = await client.SettleMatchAsync(matchId, "cancel");
+
+        Assert.True(result!.Success);
+        var (method, uri) = http.SingleRequest();
+        Assert.Equal(HttpMethod.Post, method);
+        Assert.Equal(
+            "/api/gamemanager/admin/match/6f9619ff-8b86-d011-b42d-00cf4fc964ff/settle/cancel",
+            uri.AbsolutePath
+        );
+    }
+
+    [Fact]
     public async Task BanPlayer_WithReason_EscapesReasonIntoQueryString()
     {
         var http = MockHttp.ReturningJson(

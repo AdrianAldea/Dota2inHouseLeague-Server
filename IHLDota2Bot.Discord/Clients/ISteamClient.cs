@@ -109,4 +109,11 @@ public interface ISteamClient
         CancellationToken cancellationToken = default
     );
     Task<PoolStatusResponse?> GetPoolStatusAsync(CancellationToken cancellationToken = default);
+
+    /// <summary>Admin override: settle a match as <c>radiant</c>, <c>dire</c> or <c>cancel</c>.</summary>
+    Task<QueueOperationResponse?> SettleMatchAsync(
+        Guid matchId,
+        string result,
+        CancellationToken cancellationToken = default
+    );
 }

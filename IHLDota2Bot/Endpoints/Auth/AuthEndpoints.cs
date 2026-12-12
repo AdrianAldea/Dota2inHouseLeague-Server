@@ -3,9 +3,11 @@ using System.Security.Claims;
 using IHLDota2Bot.Auth;
 using IHLDota2Bot.Common.DTOs;
 using IHLDota2Bot.Common.Requests;
+using IHLDota2Bot.Configuration;
 using IHLDota2Bot.Data.Repositories;
 using IHLDota2Bot.Services;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Options;
 
 namespace IHLDota2Bot.Endpoints.Auth;
 
@@ -26,6 +28,7 @@ public static class AuthEndpoints
             (
                 HttpContext ctx,
                 SteamOpenIdService steam,
+                IOptions<SteamAuthOptions> authOptions,
                 ILogger<SteamOpenIdService> log,
                 [FromQuery] string returnUrl
             ) =>
@@ -39,9 +42,9 @@ public static class AuthEndpoints
                     return Results.BadRequest(new { error = InvalidReturnUrlMessage });
                 }
 
-                var baseUrl = $"{ctx.Request.Scheme}://{ctx.Request.Host}";
+                var baseUrl = PublicBaseUrl(ctx, authOptions.Value);
                 var returnTo =
-                    $"{baseUrl}/api/auth/steam/callback?returnUrl={Uri.EscapeDataString(returnUrl)}";
+                    $"{baseUrl}{CallbackPath}?returnUrl={Uri.EscapeDataString(returnUrl)}";
                 return Results.Redirect(steam.BuildRedirectUrl(baseUrl, returnTo));
             }
         );
@@ -53,6 +56,7 @@ public static class AuthEndpoints
             async (
                 HttpContext ctx,
                 SteamOpenIdService steam,
+                IOptions<SteamAuthOptions> authOptions,
                 PlayerTokenService tokens,
                 IPlayerRepository players,
                 ILogger<SteamOpenIdService> log,
@@ -71,11 +75,20 @@ public static class AuthEndpoints
                     return Results.BadRequest(new { error = InvalidReturnUrlMessage });
                 }
 
-                var query = ctx.Request.Query.Select(kv => new KeyValuePair<string, string>(
-                    kv.Key,
-                    kv.Value.ToString()
-                ));
-                var steamId = await steam.VerifyAsync(query, ct);
+                // Every value separately (not comma-joined), so a repeated openid.*
+                // parameter is visible to — and rejected by — the verifier.
+                var query = ctx.Request.Query.SelectMany(kv =>
+                    kv.Value.Select(v => new KeyValuePair<string, string>(
+                        kv.Key,
+                        v ?? string.Empty
+                    ))
+                );
+                // The assertion must have been issued for this exact callback on our
+                // public origin — not for some other site the player signed in to.
+                var expectedReturnTo = new Uri(
+                    $"{PublicBaseUrl(ctx, authOptions.Value)}{CallbackPath}"
+                );
+                var steamId = await steam.VerifyAsync(query, expectedReturnTo, ct);
 
                 if (steamId is null)
                 {
@@ -190,6 +203,19 @@ public static class AuthEndpoints
 
         return group;
     }
+
+    /// <summary>Where Steam sends the browser back to (this group is mapped at <c>/api/auth</c>).</summary>
+    internal const string CallbackPath = "/api/auth/steam/callback";
+
+    /// <summary>
+    /// The origin used for the OpenID realm and return_to: the configured
+    /// <see cref="SteamAuthOptions.PublicBaseUrl"/> when set, otherwise the incoming
+    /// request's scheme and host (scheme already corrected by forwarded headers).
+    /// </summary>
+    internal static string PublicBaseUrl(HttpContext ctx, SteamAuthOptions options) =>
+        string.IsNullOrWhiteSpace(options.PublicBaseUrl)
+            ? $"{ctx.Request.Scheme}://{ctx.Request.Host}"
+            : options.PublicBaseUrl.TrimEnd('/');
 
     private const string InvalidReturnUrlMessage =
         "returnUrl must be an http(s) URL on a loopback address (e.g. http://127.0.0.1:{port}/callback).";

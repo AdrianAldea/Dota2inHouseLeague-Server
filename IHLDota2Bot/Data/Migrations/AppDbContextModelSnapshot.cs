@@ -77,6 +77,7 @@ namespace IHLDota2Bot.Data.Migrations
                         .HasColumnType("nvarchar(64)");
 
                     b.Property<int>("Status")
+                        .IsConcurrencyToken()
                         .HasColumnType("int");
 
                     b.Property<int?>("WinningTeam")
@@ -98,6 +99,12 @@ namespace IHLDota2Bot.Data.Migrations
 
                     b.Property<decimal>("UserId")
                         .HasColumnType("decimal(20,0)");
+
+                    b.Property<DateTime?>("ReportedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int?>("ReportedWinner")
+                        .HasColumnType("int");
 
                     b.Property<int>("Team")
                         .HasColumnType("int");

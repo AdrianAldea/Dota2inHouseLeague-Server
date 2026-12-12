@@ -155,6 +155,17 @@ The equivalent environment variables use `__` as the section separator, e.g.
 > stop being valid after a server restart. Always set it in shared/production
 > environments, and serve the backend over **HTTPS** there.
 
+Set the public origin players reach the API on, so Steam login only accepts
+assertions issued for this server (env var `SteamAuth__PublicBaseUrl`):
+
+```bash
+dotnet user-secrets set "SteamAuth:PublicBaseUrl" "https://ihl.example.com"
+```
+
+> If `SteamAuth:PublicBaseUrl` is left empty the OpenID realm and `return_to` are
+> taken from each request's `Host` header (a startup warning is logged). That is
+> fine locally; set it for any public deployment.
+
 Optional tuning (safe defaults, no secret): `League:PlayersPerLobby` controls how
 many players fill a lobby (default `2` for testing; set to `10` for full 5v5).
 Launch recovery, as `hh:mm:ss`: `League:BotWaitTimeout` (default `00:15:00`) is how

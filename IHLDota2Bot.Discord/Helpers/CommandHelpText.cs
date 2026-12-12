@@ -37,7 +37,7 @@ public static class CommandHelpText
         ["matches"] =
             "**!matches [N]** / **!matches @user [N]**\nLast N completed matches (default 5, max 20).",
         ["report"] =
-            "**!report radiant|dire**\nReports the winner of your current in-progress match. Applies ELO and W/L to all 10 participants.",
+            "**!report radiant|dire**\nReports the winner of your current in-progress match. A report is a vote: the result is applied (ELO and W/L) once at least one player on each team reports the same winner and that winner has more votes than the other. Re-run it to change your vote; an admin settles disputes with `!settle`.",
         ["score"] = "**!score <matchId>**\nShow a finished match by its UUID.",
         ["challenge"] =
             "**!challenge @user**\n1v1 duel invite. Expires in 15 minutes. Cancels any prior outgoing pending challenge from you.",
@@ -63,6 +63,8 @@ public static class CommandHelpText
             "**!add_account <username> <password>** *(admin)*\nAdds a Steam account to the pool. The bot deletes the original Discord message after to scrub the password.",
         ["pool_status"] =
             "**!pool_status** *(admin)*\nLists every Steam pool account, its state, and current lobby.",
+        ["settle"] =
+            "**!settle <matchId> radiant|dire|cancel** *(admin)*\nSettles a match regardless of player reports: applies ELO and W/L for the winner, or cancels it with no rating change. Use it for disputed `!report`s.",
     };
 
     public static bool TryGet(string command, out string detail) =>

@@ -17,6 +17,9 @@ public record MatchPlayerSummary
     public required string Username { get; init; }
     public required MatchTeam Team { get; init; }
     public required bool Won { get; init; }
+
+    /// <summary>The winner this player reported, or null if they haven't reported.</summary>
+    public MatchTeam? ReportedWinner { get; init; }
 }
 
 public record RecentMatchesResponse

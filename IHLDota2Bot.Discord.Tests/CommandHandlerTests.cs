@@ -229,6 +229,95 @@ public class CommandHandlerTests
         Assert.Empty(ctx.Replies);
     }
 
+    // ── Settle (admin) ──
+
+    [Fact]
+    public void Settle_RequiresAdmin()
+    {
+        Assert.True(new SettleMatchCommandHandler(Steam().Object).RequiresAdmin);
+    }
+
+    [Theory]
+    [InlineData("settle")]
+    [InlineData("settle 6f9619ff-8b86-d011-b42d-00cf4fc964ff")]
+    [InlineData("settle not-a-guid radiant")]
+    [InlineData("settle 6f9619ff-8b86-d011-b42d-00cf4fc964ff banana")]
+    public async Task Settle_BadArguments_RepliesUsageWithoutCallingApi(string text)
+    {
+        // Strict mock: any API call would throw.
+        var ctx = new FakeCommandContext { Parts = text.Split(' '), AuthorId = 1 };
+
+        await new SettleMatchCommandHandler(Steam().Object).HandleAsync(ctx);
+
+        Assert.Equal(CommandMessages.SettleUsage, ctx.SingleReply());
+    }
+
+    [Theory]
+    [InlineData("radiant", "radiant")]
+    [InlineData("DIRE", "dire")]
+    [InlineData("Cancel", "cancel")]
+    public async Task Settle_Valid_CallsApiAndStaysQuietOnSuccess(string arg, string expected)
+    {
+        var matchId = Guid.Parse("6f9619ff-8b86-d011-b42d-00cf4fc964ff");
+        var steam = Steam();
+        steam
+            .Setup(s => s.SettleMatchAsync(matchId, expected, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new QueueOperationResponse { Success = true, Message = "settled" });
+        var ctx = new FakeCommandContext
+        {
+            Parts = ["settle", matchId.ToString(), arg],
+            AuthorId = 1,
+        };
+
+        await new SettleMatchCommandHandler(steam.Object).HandleAsync(ctx);
+
+        steam.Verify(
+            s => s.SettleMatchAsync(matchId, expected, It.IsAny<CancellationToken>()),
+            Times.Once
+        );
+        Assert.Empty(ctx.Replies); // the server announces the result in the channel
+    }
+
+    [Fact]
+    public async Task Settle_ApiRefuses_RepliesWithServerMessage()
+    {
+        var steam = Steam();
+        steam
+            .Setup(s =>
+                s.SettleMatchAsync(It.IsAny<Guid>(), "radiant", It.IsAny<CancellationToken>())
+            )
+            .ReturnsAsync(
+                new QueueOperationResponse { Success = false, Message = "Match already settled." }
+            );
+        var ctx = new FakeCommandContext
+        {
+            Parts = ["settle", Guid.NewGuid().ToString(), "radiant"],
+            AuthorId = 1,
+        };
+
+        await new SettleMatchCommandHandler(steam.Object).HandleAsync(ctx);
+
+        Assert.Equal("Match already settled.", ctx.SingleReply());
+    }
+
+    [Fact]
+    public async Task Settle_ApiUnreachable_RepliesFallback()
+    {
+        var steam = Steam();
+        steam
+            .Setup(s => s.SettleMatchAsync(It.IsAny<Guid>(), "dire", It.IsAny<CancellationToken>()))
+            .ReturnsAsync((QueueOperationResponse?)null);
+        var ctx = new FakeCommandContext
+        {
+            Parts = ["settle", Guid.NewGuid().ToString(), "dire"],
+            AuthorId = 1,
+        };
+
+        await new SettleMatchCommandHandler(steam.Object).HandleAsync(ctx);
+
+        Assert.Equal(CommandMessages.SettleFailed, ctx.SingleReply());
+    }
+
     // ── Ban (admin) ──
 
     [Fact]

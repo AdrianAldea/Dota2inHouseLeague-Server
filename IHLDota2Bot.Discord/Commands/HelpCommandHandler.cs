@@ -48,7 +48,7 @@ public sealed class CommandsCommandHandler : IDiscordCommandHandler
             "`!leaderboard [N]` — top N (default 10, max 50)",
             "`!match` — show your current active match",
             "`!matches [N]` / `!matches @user [N]` — recent completed matches (default 5)",
-            "`!report radiant|dire` — report the winner of your current match",
+            "`!report radiant|dire` — report the winner of your current match (both teams must agree)",
             "`!challenge @user` — 1v1 duel invite (expires in 15 min)",
             "`!accept_match` — accept your latest pending challenge",
             "`!decline_match` — decline your latest pending challenge",
@@ -61,6 +61,7 @@ public sealed class CommandsCommandHandler : IDiscordCommandHandler
             "**Admin only**",
             "`!ban @user [reason]` · `!unban @user` · `!kick @user`",
             "`!force_start` · `!reset_queue` · `!pool_status`",
+            "`!settle <matchId> radiant|dire|cancel` — settle a disputed match",
             "`!add_account <username> <password>` (delete the message after!)",
         ]
     );

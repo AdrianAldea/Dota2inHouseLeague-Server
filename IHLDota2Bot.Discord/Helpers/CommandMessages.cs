@@ -22,6 +22,7 @@ public static class CommandMessages
     public const string UnbanUsage = "Usage: `!unban @user`";
     public const string KickUsage = "Usage: `!kick @user`";
     public const string ScoreUsage = "Usage: `!score <matchId>`";
+    public const string SettleUsage = "Usage: `!settle <matchId> radiant|dire|cancel`";
     public const string AddAccountUsage =
         "Usage: `!add_account <username> <password>` (delete the message after — it contains a password)";
 
@@ -43,6 +44,7 @@ public static class CommandMessages
     public const string ForceStartFailed = "Failed to force start.";
     public const string ResetQueueFailed = "Failed to reset queue.";
     public const string AddAccountFailed = "Failed to add account.";
+    public const string SettleFailed = "Failed to settle match.";
 
     // Read-only lookups
     public const string ProfileNotFound =

@@ -27,13 +27,30 @@ public class Dota2ServiceTests
 {
     // ── Factory helpers ──────────────────────────────────────────────────────
 
-    private static DiscordClient CreateDiscordClient()
+    private static DiscordClient CreateDiscordClient(List<string>? sentMessages = null)
     {
         var httpFactory = new Mock<IHttpClientFactory>();
-        httpFactory
-            .Setup(f => f.CreateClient(It.IsAny<string>()))
-            .Returns(new HttpClient { BaseAddress = new Uri("http://localhost/") });
+        var client = sentMessages is null
+            ? new HttpClient()
+            : new HttpClient(new RecordingDiscordHandler(sentMessages));
+        client.BaseAddress = new Uri("http://localhost/");
+        httpFactory.Setup(f => f.CreateClient(It.IsAny<string>())).Returns(client);
         return new DiscordClient(httpFactory.Object, Mock.Of<ILogger<DiscordClient>>());
+    }
+
+    /// <summary>Captures the text of every message the service posts to the Discord channel.</summary>
+    private sealed class RecordingDiscordHandler(List<string> sink) : HttpMessageHandler
+    {
+        protected override async Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request,
+            CancellationToken cancellationToken
+        )
+        {
+            var body = await request.Content!.ReadAsStringAsync(cancellationToken);
+            using var json = System.Text.Json.JsonDocument.Parse(body);
+            sink.Add(json.RootElement.GetProperty("message").GetString()!);
+            return new HttpResponseMessage(System.Net.HttpStatusCode.OK);
+        }
     }
 
     private static LobbyPoolManager CreatePoolManager(
@@ -67,7 +84,8 @@ public class Dota2ServiceTests
     private static Dota2Service CreateService(
         IPlayerRepository? playerRepo = null,
         IMatchRepository? matchRepo = null,
-        IChallengeRepository? challengeRepo = null
+        IChallengeRepository? challengeRepo = null,
+        List<string>? discordMessages = null
     )
     {
         playerRepo ??= Mock.Of<IPlayerRepository>();
@@ -77,7 +95,7 @@ public class Dota2ServiceTests
         );
         challengeRepo ??= Mock.Of<IChallengeRepository>();
 
-        var discord = CreateDiscordClient();
+        var discord = CreateDiscordClient(discordMessages);
         var pool = CreatePoolManager(discord, matchRepo);
 
         var steamOptions = Options.Create(new SteamOptions());
@@ -430,6 +448,7 @@ public class Dota2ServiceTests
                 new ReportMatchResult
                 {
                     Success = false,
+                    Outcome = ReportMatchOutcome.NotFound,
                     Message = "No active match.",
                     Match = null,
                 }
@@ -471,6 +490,7 @@ public class Dota2ServiceTests
                 new ReportMatchResult
                 {
                     Success = true,
+                    Outcome = ReportMatchOutcome.Settled,
                     Message = "Winner: Radiant",
                     Match = matchSummary,
                 }
@@ -484,5 +504,145 @@ public class Dota2ServiceTests
         Assert.Contains("Radiant", result.Message);
         // No exception thrown means the null-LobbyId guard was respected
         // (NotifyGameFinishedAsync would throw or hang on an unknown lobby otherwise).
+    }
+
+    private static Mock<IMatchRepository> MatchRepoReturning(
+        ReportMatchResult report,
+        ReportMatchResult? settle = null
+    )
+    {
+        var matchRepo = new Mock<IMatchRepository>();
+        matchRepo
+            .Setup(r =>
+                r.GetStaleInProgressMatchesAsync(
+                    It.IsAny<DateTime>(),
+                    It.IsAny<CancellationToken>()
+                )
+            )
+            .ReturnsAsync([]);
+        matchRepo
+            .Setup(r =>
+                r.ReportMatchAsync(
+                    It.IsAny<ulong>(),
+                    It.IsAny<MatchTeam>(),
+                    It.IsAny<CancellationToken>()
+                )
+            )
+            .ReturnsAsync(report);
+        if (settle is not null)
+        {
+            matchRepo
+                .Setup(r =>
+                    r.SettleMatchAsync(
+                        It.IsAny<Guid>(),
+                        It.IsAny<MatchTeam?>(),
+                        It.IsAny<CancellationToken>()
+                    )
+                )
+                .ReturnsAsync(settle);
+        }
+        return matchRepo;
+    }
+
+    [Theory]
+    [InlineData(ReportMatchOutcome.VoteRecorded, true)]
+    [InlineData(ReportMatchOutcome.Disputed, true)]
+    [InlineData(ReportMatchOutcome.Settled, true)]
+    [InlineData(ReportMatchOutcome.VoteUnchanged, false)]
+    [InlineData(ReportMatchOutcome.NotFound, false)]
+    [InlineData(ReportMatchOutcome.AlreadySettled, false)]
+    public async Task ReportMatch_AnnouncesVotesDisputesAndResults_InTheChannel(
+        ReportMatchOutcome outcome,
+        bool announced
+    )
+    {
+        // Votes and disputes are posted to the channel so the other team knows to
+        // confirm; a repeated vote or a failure is only answered to the reporter.
+        var sent = new List<string>();
+        var matchRepo = MatchRepoReturning(
+            new ReportMatchResult
+            {
+                Success = true,
+                Outcome = outcome,
+                Message = $"outcome {outcome}",
+                Match = new MatchSummary
+                {
+                    Id = Guid.NewGuid(),
+                    LobbyId = null,
+                    CreatedAt = DateTime.UtcNow,
+                    CompletedAt = null,
+                    Status = MatchStatus.InProgress,
+                    WinningTeam = null,
+                    Players = [],
+                },
+            }
+        );
+        var svc = CreateService(matchRepo: matchRepo.Object, discordMessages: sent);
+
+        var result = await svc.ReportMatchAsync(1, MatchTeam.Radiant);
+
+        Assert.Equal($"outcome {outcome}", result.Message);
+        if (announced)
+            Assert.Equal([$"outcome {outcome}"], sent);
+        else
+            Assert.Empty(sent);
+    }
+
+    [Fact]
+    public async Task SettleMatch_Settled_AnnouncesResult()
+    {
+        var sent = new List<string>();
+        var matchId = Guid.NewGuid();
+        var matchRepo = MatchRepoReturning(
+            report: new ReportMatchResult { Success = false, Message = "unused" },
+            settle: new ReportMatchResult
+            {
+                Success = true,
+                Outcome = ReportMatchOutcome.Settled,
+                Message = "Match settled by an admin. Winner: Dire.",
+                Match = new MatchSummary
+                {
+                    Id = matchId,
+                    LobbyId = null,
+                    CreatedAt = DateTime.UtcNow,
+                    CompletedAt = DateTime.UtcNow,
+                    Status = MatchStatus.Completed,
+                    WinningTeam = MatchTeam.Dire,
+                    Players = [],
+                },
+            }
+        );
+        var svc = CreateService(matchRepo: matchRepo.Object, discordMessages: sent);
+
+        var result = await svc.SettleMatchAsync(matchId, MatchTeam.Dire);
+
+        Assert.True(result.Success);
+        Assert.Equal(["Match settled by an admin. Winner: Dire."], sent);
+        matchRepo.Verify(
+            r => r.SettleMatchAsync(matchId, MatchTeam.Dire, It.IsAny<CancellationToken>()),
+            Times.Once
+        );
+    }
+
+    [Fact]
+    public async Task SettleMatch_AlreadySettled_ReturnsFailureWithoutAnnouncing()
+    {
+        var sent = new List<string>();
+        var matchRepo = MatchRepoReturning(
+            report: new ReportMatchResult { Success = false, Message = "unused" },
+            settle: new ReportMatchResult
+            {
+                Success = false,
+                Outcome = ReportMatchOutcome.AlreadySettled,
+                Message = "Match already settled (Completed).",
+            }
+        );
+        var svc = CreateService(matchRepo: matchRepo.Object, discordMessages: sent);
+
+        var result = await svc.SettleMatchAsync(Guid.NewGuid(), winningTeam: null);
+
+        Assert.False(result.Success);
+        Assert.Contains("already settled", result.Message);
+        Assert.Empty(sent);
     }
 }

@@ -3,6 +3,7 @@ using IHLDota2Bot.Common.DTOs;
 using IHLDota2Bot.Common.Requests;
 using IHLDota2Bot.Data.Entities;
 using IHLDota2Bot.Data.Repositories;
+using IHLDota2Bot.Telemetry;
 
 namespace IHLDota2Bot.Services;
 
@@ -258,31 +259,81 @@ public class Dota2Service : IDota2Service
             winningTeam,
             cancellationToken
         );
-        if (result.Success && result.Match != null)
+
+        switch (result.Outcome)
+        {
+            case ReportMatchOutcome.Settled when result.Match != null:
+                await discordClient.SendMessageAsync(result.Message);
+                await ReleaseLobbyAsync(result.Match);
+                break;
+
+            // Announce votes in the channel: it's how the other team learns they need
+            // to confirm (the Discord bot only replies to the reporter on failure).
+            case ReportMatchOutcome.VoteRecorded:
+            case ReportMatchOutcome.Disputed:
+                await discordClient.SendMessageAsync(result.Message);
+                break;
+        }
+
+        return new QueueOperationResponse { Success = result.Success, Message = result.Message };
+    }
+
+    public async Task<QueueOperationResponse> SettleMatchAsync(
+        Guid matchId,
+        MatchTeam? winningTeam,
+        CancellationToken cancellationToken = default
+    )
+    {
+        var result = await matchRepository.SettleMatchAsync(
+            matchId,
+            winningTeam,
+            cancellationToken
+        );
+
+        logger.LogInformation(
+            "Admin settle of match {MatchId} as {Result}: {Outcome}",
+            matchId,
+            winningTeam?.ToString() ?? "cancelled",
+            result.Outcome
+        );
+
+        if (result.Outcome == ReportMatchOutcome.Settled && result.Match != null)
         {
             await discordClient.SendMessageAsync(result.Message);
-
-            // Close the loop with LobbyPoolManager so the Steam account is released back
-            // to the pool and a new lobby is spawned for the next 10 players. Matches
-            // created from 1v1 challenges have LobbyId == null and are skipped here —
-            // they never reserved a pool account in the first place.
-            if (!string.IsNullOrEmpty(result.Match.LobbyId))
-            {
-                try
-                {
-                    await poolManager.NotifyGameFinishedAsync(result.Match.LobbyId);
-                }
-                catch (Exception ex)
-                {
-                    logger.LogError(
-                        ex,
-                        "Failed to notify game finished for lobby {LobbyId}",
-                        result.Match.LobbyId
-                    );
-                }
-            }
+            await ReleaseLobbyAsync(result.Match);
         }
+
         return new QueueOperationResponse { Success = result.Success, Message = result.Message };
+    }
+
+    /// <summary>
+    /// Closes the loop with LobbyPoolManager after a report/admin settle so the Steam
+    /// account is released back to the pool and a new lobby is spawned for the next
+    /// players. Matches created from 1v1 challenges have LobbyId == null and are
+    /// skipped — they never reserved a pool account in the first place.
+    /// </summary>
+    private async Task ReleaseLobbyAsync(MatchSummary match)
+    {
+        if (string.IsNullOrEmpty(match.LobbyId))
+            return;
+
+        try
+        {
+            await poolManager.NotifyGameFinishedAsync(
+                match.LobbyId,
+                match.Status == MatchStatus.Cancelled
+                    ? GameMetrics.OutcomeCancelled
+                    : GameMetrics.OutcomeCompleted
+            );
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(
+                ex,
+                "Failed to notify game finished for lobby {LobbyId}",
+                match.LobbyId
+            );
+        }
     }
 
     // ── Direct exposure of pool-manager session controls (admin endpoints) ──

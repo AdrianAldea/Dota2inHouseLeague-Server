@@ -41,6 +41,17 @@ public static class ServiceCollectionExtensions
         services.Configure<PlayerJwtOptions>(
             configuration.GetSection(PlayerJwtOptions.SectionName)
         );
+        services
+            .AddOptions<SteamAuthOptions>()
+            .Bind(configuration.GetSection(SteamAuthOptions.SectionName))
+            .Validate(
+                o =>
+                    string.IsNullOrWhiteSpace(o.PublicBaseUrl)
+                    || SteamAuthOptions.IsValidPublicBaseUrl(o.PublicBaseUrl),
+                "SteamAuth:PublicBaseUrl must be an absolute http(s) origin with no path, "
+                    + "e.g. https://ihl.example.com"
+            )
+            .ValidateOnStart();
 
         // Player-JWT signing key, shared by the issuer and the JwtBearer validator. When
         // no key is configured we generate an ephemeral one (dev mode) — Program.cs warns.
@@ -53,6 +64,7 @@ public static class ServiceCollectionExtensions
         var signingKey = new SymmetricSecurityKey(keyBytes);
         services.AddSingleton(new PlayerSigningKey(signingKey));
         services.AddSingleton<PlayerTokenService>();
+        services.AddSingleton<OpenIdNonceStore>();
         services.AddHttpClient<SteamOpenIdService>();
 
         // Two auth schemes: AdminApiKey (default — admin endpoints) + JwtBearer (players).

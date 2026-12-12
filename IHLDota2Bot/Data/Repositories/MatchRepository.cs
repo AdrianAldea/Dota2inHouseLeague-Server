@@ -157,26 +157,152 @@ public class MatchRepository : IMatchRepository
             return new ReportMatchResult
             {
                 Success = false,
+                Outcome = ReportMatchOutcome.NotFound,
                 Message = "You don't have an active match to report.",
             };
         }
 
-        var (radiantDelta, direDelta) = await ApplyResultAsync(
-            context,
-            match,
-            winningTeam,
-            cancellationToken
-        );
-        await context.SaveChangesAsync(cancellationToken);
+        // A player report is a vote, not a verdict: record it (a player may change
+        // their mind), then see whether the votes now agree.
+        var reporter = match.Players.Single(p => p.UserId == reporterUserId);
+        var voteChanged = reporter.ReportedWinner != winningTeam;
+        if (voteChanged)
+        {
+            reporter.ReportedWinner = winningTeam;
+            reporter.ReportedAt = DateTime.UtcNow;
+            await context.SaveChangesAsync(cancellationToken);
+        }
+
+        // Re-read every vote from the store rather than trusting this context's
+        // snapshot: players on both teams may report at the same moment, and the
+        // later of two racing reports must see the earlier one or an agreed result
+        // would never settle. (Each vote commits before this read, so whichever
+        // commits last sees both.)
+        var votes = (
+            await context
+                .MatchPlayers.AsNoTracking()
+                .Where(mp => mp.MatchId == match.Id)
+                .Select(mp => new { mp.Team, mp.ReportedWinner })
+                .ToListAsync(cancellationToken)
+        )
+            .Select(v => (v.Team, v.ReportedWinner))
+            .ToList();
+        var consensus = MatchResultConsensus.Evaluate(votes);
+
+        if (consensus is { State: ConsensusState.Confirmed, Winner: { } winner })
+        {
+            var (radiantDelta, direDelta) = await ApplyResultAsync(
+                context,
+                match,
+                winner,
+                cancellationToken
+            );
+            if (!await TrySaveSettlementAsync(context, cancellationToken))
+                return await AlreadySettledAsync(match.Id, success: true, cancellationToken);
+
+            return new ReportMatchResult
+            {
+                Success = true,
+                Outcome = ReportMatchOutcome.Settled,
+                Message =
+                    $"Match {match.Id} reported. Winner: {winner}. Δ Radiant {radiantDelta:+#;-#;0}, Dire {direDelta:+#;-#;0}.",
+                Match = await ToSummaryAsync(context, match, cancellationToken),
+            };
+        }
 
         var summary = await ToSummaryAsync(context, match, cancellationToken);
-        var message =
-            $"Match {match.Id} reported. Winner: {winningTeam}. Δ Radiant {radiantDelta:+#;-#;0}, Dire {direDelta:+#;-#;0}.";
+        if (consensus.State == ConsensusState.Disputed)
+        {
+            var disputed =
+                $"Conflicting reports for match {match.Id} (Radiant {consensus.RadiantVotes}, Dire {consensus.DireVotes}). "
+                + "It settles once both teams agree — change your report with `!report radiant|dire` — "
+                + $"or an admin can settle it with `!settle {match.Id} radiant|dire|cancel`.";
+            return new ReportMatchResult
+            {
+                Success = voteChanged,
+                Outcome = voteChanged
+                    ? ReportMatchOutcome.Disputed
+                    : ReportMatchOutcome.VoteUnchanged,
+                Message = voteChanged
+                    ? disputed
+                    : $"You already reported {winningTeam} for match {match.Id}. {disputed}",
+                Match = summary,
+            };
+        }
+
+        var waitingOn = string.Join(
+            " and ",
+            MatchResultConsensus.TeamsYetToConfirm(votes, winningTeam)
+        );
+        var command = $"`!report {winningTeam.ToString().ToLowerInvariant()}`";
+        return new ReportMatchResult
+        {
+            Success = voteChanged,
+            Outcome = voteChanged
+                ? ReportMatchOutcome.VoteRecorded
+                : ReportMatchOutcome.VoteUnchanged,
+            Message = voteChanged
+                ? $"<@{reporterUserId}> reported {winningTeam} as the winner of match {match.Id}. "
+                    + $"A {waitingOn} player needs to confirm with {command}."
+                : $"You already reported {winningTeam} for match {match.Id}. "
+                    + $"Waiting for a {waitingOn} player to confirm with {command}.",
+            Match = summary,
+        };
+    }
+
+    public async Task<ReportMatchResult> SettleMatchAsync(
+        Guid matchId,
+        MatchTeam? winningTeam,
+        CancellationToken cancellationToken = default
+    )
+    {
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+
+        var match = await context
+            .Matches.Include(m => m.Players)
+            .FirstOrDefaultAsync(m => m.Id == matchId, cancellationToken);
+
+        if (match == null)
+        {
+            return new ReportMatchResult
+            {
+                Success = false,
+                Outcome = ReportMatchOutcome.NotFound,
+                Message = $"Match {matchId} not found.",
+            };
+        }
+
+        if (match.Status != MatchStatus.InProgress)
+            return await AlreadySettledAsync(match.Id, success: false, cancellationToken);
+
+        string message;
+        if (winningTeam is { } winner)
+        {
+            var (radiantDelta, direDelta) = await ApplyResultAsync(
+                context,
+                match,
+                winner,
+                cancellationToken
+            );
+            message =
+                $"Match {match.Id} settled by an admin. Winner: {winner}. Δ Radiant {radiantDelta:+#;-#;0}, Dire {direDelta:+#;-#;0}.";
+        }
+        else
+        {
+            match.Status = MatchStatus.Cancelled;
+            match.CompletedAt = DateTime.UtcNow;
+            message = $"Match {match.Id} cancelled by an admin; no rating change.";
+        }
+
+        if (!await TrySaveSettlementAsync(context, cancellationToken))
+            return await AlreadySettledAsync(match.Id, success: false, cancellationToken);
+
         return new ReportMatchResult
         {
             Success = true,
+            Outcome = ReportMatchOutcome.Settled,
             Message = message,
-            Match = summary,
+            Match = await ToSummaryAsync(context, match, cancellationToken),
         };
     }
 
@@ -209,15 +335,7 @@ public class MatchRepository : IMatchRepository
         // have already settled this match. Don't re-apply rating — just hand back
         // what we have.
         if (match.Status != MatchStatus.InProgress)
-        {
-            var existing = await ToSummaryAsync(context, match, cancellationToken);
-            return new ReportMatchResult
-            {
-                Success = true,
-                Message = $"Match {match.Id} already settled ({match.Status}).",
-                Match = existing,
-            };
-        }
+            return await AlreadySettledAsync(match.Id, success: true, cancellationToken);
 
         string message;
         if (winningTeam is { } winner)
@@ -241,14 +359,60 @@ public class MatchRepository : IMatchRepository
                 $"Match {match.Id} not scored by the Dota GC; cancelled with no rating change.";
         }
 
-        await context.SaveChangesAsync(cancellationToken);
+        // Settled concurrently (e.g. agreed !report votes landed between our read and
+        // this write): the other settlement stands and no rating is applied twice.
+        if (!await TrySaveSettlementAsync(context, cancellationToken))
+            return await AlreadySettledAsync(match.Id, success: true, cancellationToken);
 
         var summary = await ToSummaryAsync(context, match, cancellationToken);
         return new ReportMatchResult
         {
             Success = true,
+            Outcome = ReportMatchOutcome.Settled,
             Message = message,
             Match = summary,
+        };
+    }
+
+    /// <summary>
+    /// Saves a settlement (status flip + any rating changes) as one unit. Returns
+    /// <c>false</c> when the match was no longer InProgress in the store — another
+    /// settlement won the race — in which case nothing from this one is persisted.
+    /// See the Status concurrency token in <see cref="AppDbContext"/>.
+    /// </summary>
+    private static async Task<bool> TrySaveSettlementAsync(
+        AppDbContext context,
+        CancellationToken cancellationToken
+    )
+    {
+        try
+        {
+            await context.SaveChangesAsync(cancellationToken);
+            return true;
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// The "nothing to do" result for a match that is already Completed/Cancelled,
+    /// read fresh from the store so it reflects whichever settlement won.
+    /// </summary>
+    private async Task<ReportMatchResult> AlreadySettledAsync(
+        Guid matchId,
+        bool success,
+        CancellationToken cancellationToken
+    )
+    {
+        var existing = await GetByIdAsync(matchId, cancellationToken);
+        return new ReportMatchResult
+        {
+            Success = success,
+            Outcome = ReportMatchOutcome.AlreadySettled,
+            Message = $"Match {matchId} already settled ({existing?.Status}).",
+            Match = existing,
         };
     }
 
@@ -340,8 +504,8 @@ public class MatchRepository : IMatchRepository
 
         match.Status = MatchStatus.Cancelled;
         match.CompletedAt = DateTime.UtcNow;
-        await context.SaveChangesAsync(cancellationToken);
-        return true;
+        // false if a concurrent settlement got there first — don't overwrite it.
+        return await TrySaveSettlementAsync(context, cancellationToken);
     }
 
     private static async Task<MatchSummary> ToSummaryAsync(
@@ -372,6 +536,7 @@ public class MatchRepository : IMatchRepository
                     Username = usernames.GetValueOrDefault(p.UserId, p.UserId.ToString()),
                     Team = p.Team,
                     Won = p.Won,
+                    ReportedWinner = p.ReportedWinner,
                 })
                 .ToList(),
         };

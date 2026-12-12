@@ -103,6 +103,7 @@ builder.Services.AddSingleton<IDiscordCommandHandler, ForceStartCommandHandler>(
 builder.Services.AddSingleton<IDiscordCommandHandler, ResetQueueCommandHandler>();
 builder.Services.AddSingleton<IDiscordCommandHandler, AddAccountCommandHandler>();
 builder.Services.AddSingleton<IDiscordCommandHandler, PoolStatusCommandHandler>();
+builder.Services.AddSingleton<IDiscordCommandHandler, SettleMatchCommandHandler>();
 builder.Services.AddSingleton<DiscordCommandDispatcher>();
 
 // Command-pipeline cross-cutting concerns: throttling + telemetry.

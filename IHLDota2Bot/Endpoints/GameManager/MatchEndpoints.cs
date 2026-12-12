@@ -8,7 +8,9 @@ namespace IHLDota2Bot.Endpoints.GameManager;
 /// <summary>
 /// Match endpoints: current / by-id / recent / report. Reads stay public; the id-based
 /// report mutation maps onto the API-key-gated <paramref name="service"/> group so a
-/// player can't report a match as someone else.
+/// player can't report a match as someone else. A report is one player's vote — the
+/// match settles only when the votes agree (admins settle disputes via
+/// <c>/admin/match/{matchId}/settle/{result}</c>).
 /// </summary>
 public static class MatchEndpoints
 {
@@ -93,7 +95,7 @@ public static class MatchEndpoints
         CancellationToken ct
     )
     {
-        if (!Enum.TryParse<MatchTeam>(winner, ignoreCase: true, out var team))
+        if (!EndpointHelpers.TryParseMatchResult(winner, out var parsed) || parsed is not { } team)
             return TypedResults.BadRequest("Winner must be 'radiant' or 'dire'.");
 
         try

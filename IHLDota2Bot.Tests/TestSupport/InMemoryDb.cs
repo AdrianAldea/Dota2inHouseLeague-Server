@@ -1,5 +1,6 @@
 using IHLDota2Bot.Data;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Moq;
 
 namespace IHLDota2Bot.Tests.TestSupport;
@@ -18,10 +19,17 @@ internal static class InMemoryDb
     /// Creates a factory bound to its own isolated database (unique name per call),
     /// so tests never bleed state into one another.
     /// </summary>
-    public static Mock<IDbContextFactory<AppDbContext>> CreateFactory()
+    /// <param name="interceptors">
+    /// Optional EF interceptors attached to every context — used to inject a competing
+    /// write at an exact point (e.g. just before a settlement saves) to test races.
+    /// </param>
+    public static Mock<IDbContextFactory<AppDbContext>> CreateFactory(
+        params IInterceptor[] interceptors
+    )
     {
         var options = new DbContextOptionsBuilder<AppDbContext>()
             .UseInMemoryDatabase($"ihl-tests-{Guid.NewGuid()}")
+            .AddInterceptors(interceptors)
             .Options;
 
         var factory = new Mock<IDbContextFactory<AppDbContext>>();

@@ -87,14 +87,40 @@ public class DiscordSteamClientContractTests : IntegrationTestBase
         await steam.ChallengePlayerAsync(1, 2);
         await steam.AcceptChallengeAsync(2);
 
-        var report = await steam.ReportMatchAsync(1, MatchTeam.Radiant);
+        // alice's report alone is only a vote — nothing settles yet.
+        var vote = await steam.ReportMatchAsync(1, MatchTeam.Radiant);
+        Assert.True(vote!.Success);
+        Assert.Contains("needs to confirm", vote.Message);
+        Assert.Equal(1000, (await steam.GetPlayerStatsAsync(1))!.Rating);
+
+        // bob (the other side) confirms → settled.
+        var report = await steam.ReportMatchAsync(2, MatchTeam.Radiant);
 
         Assert.True(report!.Success);
-        Assert.Contains("Radiant", report.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("Winner: Radiant", report.Message, StringComparison.OrdinalIgnoreCase);
 
         // Winner gains ELO.
         var aliceStats = await steam.GetPlayerStatsAsync(1);
         Assert.True(aliceStats!.Rating > 1000);
+    }
+
+    [Fact]
+    public async Task SettleMatch_AdminOverride_SettlesDisputedMatch()
+    {
+        var steam = CreateSteamClient();
+        await RegisterAsync(steam, 1, "alice");
+        await RegisterAsync(steam, 2, "bob");
+        await steam.ChallengePlayerAsync(1, 2);
+        var matchId = (await steam.AcceptChallengeAsync(2))!.Match!.Id;
+        await steam.ReportMatchAsync(1, MatchTeam.Radiant);
+        var disputed = await steam.ReportMatchAsync(2, MatchTeam.Dire);
+        Assert.Contains("Conflicting reports", disputed!.Message);
+
+        var settled = await steam.SettleMatchAsync(matchId, "dire");
+
+        Assert.True(settled!.Success);
+        Assert.True((await steam.GetPlayerStatsAsync(2))!.Rating > 1000);
+        Assert.Equal(MatchStatus.Completed, (await steam.GetMatchByIdAsync(matchId))!.Status);
     }
 
     [Fact]
@@ -106,6 +132,7 @@ public class DiscordSteamClientContractTests : IntegrationTestBase
         await steam.ChallengePlayerAsync(1, 2);
         await steam.AcceptChallengeAsync(2);
         await steam.ReportMatchAsync(1, MatchTeam.Radiant);
+        await steam.ReportMatchAsync(2, MatchTeam.Radiant);
 
         var recent = await steam.GetRecentMatchesAsync(1, 5);
 

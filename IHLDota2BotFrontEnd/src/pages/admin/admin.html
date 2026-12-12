@@ -380,9 +380,9 @@
         </ng-template>
     </card-component>
 
-    <!-- REPORT MATCH -->
+    <!-- REPORT MATCH (one player's vote; settles only once both teams agree) -->
     <card-component
-        title="Report Match"
+        title="Record Player Report (vote)"
         startLabel="Execute"
         [startEndpoint]="gm('/match/report/' + gameManagerReportUserId() + '/' + gameManagerReportWinner())"
         [startPayload]="{}"
@@ -398,6 +398,31 @@
                     <select id="reportWinner" [ngModel]="gameManagerReportWinner()" (ngModelChange)="gameManagerReportWinner.set($event)">
                         <option value="Radiant">Radiant</option>
                         <option value="Dire">Dire</option>
+                    </select>
+                </div>
+            </div>
+        </ng-template>
+    </card-component>
+
+    <!-- SETTLE MATCH (admin override: applies the result regardless of player reports) -->
+    <card-component
+        title="Settle Match (admin)"
+        startLabel="Execute"
+        [startEndpoint]="gm('/admin/match/' + gameManagerSettleMatchId() + '/settle/' + gameManagerSettleResult())"
+        [startPayload]="{}"
+    >
+        <ng-template #inputs>
+            <div class="form-grid">
+                <div class="form-group">
+                    <label for="settleMatchId">Match UUID</label>
+                    <input id="settleMatchId" [ngModel]="gameManagerSettleMatchId()" (ngModelChange)="gameManagerSettleMatchId.set($event)" placeholder="00000000-0000-0000-0000-000000000000" />
+                </div>
+                <div class="form-group">
+                    <label for="settleResult">Result</label>
+                    <select id="settleResult" [ngModel]="gameManagerSettleResult()" (ngModelChange)="gameManagerSettleResult.set($event)">
+                        <option value="radiant">Radiant wins</option>
+                        <option value="dire">Dire wins</option>
+                        <option value="cancel">Cancel (no rating change)</option>
                     </select>
                 </div>
             </div>

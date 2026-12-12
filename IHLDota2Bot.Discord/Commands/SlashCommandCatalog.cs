@@ -173,6 +173,21 @@ public static class SlashCommandCatalog
             "pool_status",
             "List every Steam pool account and its state (admin)"
         ),
+        new(
+            DiscordAction.SETTLE,
+            "settle",
+            "Settle a match regardless of player reports (admin)",
+            new SlashCommandOptionDefinition("matchid", "Match ID (UUID)", StringOpt, true),
+            new SlashCommandOptionDefinition(
+                "result",
+                "The winning side, or cancel for no rating change",
+                StringOpt,
+                true,
+                "radiant",
+                "dire",
+                "cancel"
+            )
+        ),
     ];
 
     private static readonly IReadOnlyDictionary<string, SlashCommandDefinition> ByName =

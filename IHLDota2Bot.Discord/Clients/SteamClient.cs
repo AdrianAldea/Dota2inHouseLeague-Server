@@ -334,6 +334,30 @@ public class SteamClient : ISteamClient
         CancellationToken cancellationToken = default
     ) => PostOperationAsync(GameManagerApiRoutes.ResetQueue, "reset queue", 0, cancellationToken);
 
+    public async Task<QueueOperationResponse?> SettleMatchAsync(
+        Guid matchId,
+        string result,
+        CancellationToken cancellationToken = default
+    )
+    {
+        try
+        {
+            var response = await httpClient.PostAsync(
+                GameManagerApiRoutes.SettleMatch(matchId, result),
+                content: null,
+                cancellationToken
+            );
+            response.EnsureSuccessStatusCode();
+            return await response.Content.ReadFromJsonAsync<QueueOperationResponse>(
+                cancellationToken
+            );
+        }
+        catch (Exception ex)
+        {
+            return LogFailure<QueueOperationResponse>(ex, $"settle match {matchId}");
+        }
+    }
+
     public async Task<QueueOperationResponse?> AddSteamAccountAsync(
         string username,
         string password,
