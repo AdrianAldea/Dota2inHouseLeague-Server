@@ -168,7 +168,10 @@ dotnet user-secrets set "SteamAuth:PublicBaseUrl" "https://ihl.example.com"
 > fine locally; set it for any public deployment.
 
 Optional tuning (safe defaults, no secret): `League:PlayersPerLobby` controls how
-many players fill a lobby (default `2` for testing; set to `10` for full 5v5).
+many players fill a lobby (default `10`, a full 5v5; `appsettings.Development.json`
+lowers it to `2` for local testing). `League:ServerRegion` picks the Dota server
+region games are hosted in (the Game Coordinator's code: default `3` = Europe West,
+`8` = Stockholm, `9` = Europe East/Vienna, `1` = US West, `2` = US East).
 `League:ReadyCheckTimeout` (default `00:05:00`) is how long a full lobby waits for
 everyone to `!ready`; after that, players who aren't ready are removed so the lobby
 can refill (ready players keep their seat). Set it to `00:00:00` to turn this off.

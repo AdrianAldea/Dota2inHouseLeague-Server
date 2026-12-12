@@ -55,7 +55,7 @@
             Foreground="{DynamicResource AccentSolidBrush}"
           />
           <TextBlock
-            Text="Offline — sample data"
+            Text="Can't reach the league server. Retrying…"
             FontSize="12"
             FontWeight="SemiBold"
             Foreground="{DynamicResource TextSecondaryBrush}"
@@ -63,9 +63,9 @@
         </StackPanel>
       </Border>
 
-      <!-- Match-ready banner -->
+      <!-- Everyone's ready; the Dota lobby is being set up (waiting for a free bot) -->
       <Border
-        IsVisible="{Binding MatchReady}"
+        IsVisible="{Binding SettingUpLobby}"
         CornerRadius="12"
         Padding="18,14"
         Background="#16352A"
@@ -80,7 +80,8 @@
             Foreground="{DynamicResource ReadyBrush}"
           />
           <TextBlock
-            Text="Match ready — launch Dota 2 and join the lobby!"
+            Text="Everyone's ready! Setting up your Dota lobby. Launch Dota 2; the invite arrives in a moment."
+            TextWrapping="Wrap"
             FontWeight="SemiBold"
             FontSize="14"
             VerticalAlignment="Center"
@@ -254,15 +255,32 @@
               Classes="ghost"
               HorizontalAlignment="Stretch"
               Command="{Binding ToggleQueueCommand}"
-              IsVisible="{Binding InQueue}"
+              IsVisible="{Binding CanLeave}"
               Content="LEAVE QUEUE"
             />
             <TextBlock
               Classes="muted"
               HorizontalAlignment="Center"
-              IsVisible="{Binding InQueue}"
+              IsVisible="{Binding IsSearching}"
               Text="● Searching for players…"
               Foreground="{DynamicResource AccentSolidBrush}"
+            />
+            <TextBlock
+              HorizontalAlignment="Center"
+              MaxWidth="230"
+              TextWrapping="Wrap"
+              TextAlignment="Center"
+              FontWeight="SemiBold"
+              IsVisible="{Binding ReadyCheckText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+              Text="{Binding ReadyCheckText}"
+              Foreground="{DynamicResource AccentSolidBrush}"
+            />
+            <TextBlock
+              Classes="muted"
+              HorizontalAlignment="Center"
+              IsVisible="{Binding InMatch}"
+              Text="● You're in a match"
+              Foreground="{DynamicResource ReadyBrush}"
             />
           </StackPanel>
         </Grid>
@@ -273,7 +291,7 @@
         <StackPanel Spacing="18">
           <Grid ColumnDefinitions="*,Auto">
             <StackPanel Grid.Column="0" Spacing="3">
-              <TextBlock Text="LIVE LOBBY" Classes="caption" />
+              <TextBlock Text="{Binding LobbyHeading}" Classes="caption" />
               <StackPanel Orientation="Horizontal" Spacing="6">
                 <TextBlock Classes="h2" Text="{Binding PlayersReady}" />
                 <TextBlock Classes="h2" Text="/" Foreground="{DynamicResource TextMutedBrush}" />
@@ -287,7 +305,7 @@
             </StackPanel>
             <Border Grid.Column="1" Classes="pill" VerticalAlignment="Top">
               <TextBlock
-                Text="Captains Mode"
+                Text="All Pick"
                 FontSize="12"
                 FontWeight="SemiBold"
                 Foreground="{DynamicResource TextSecondaryBrush}"

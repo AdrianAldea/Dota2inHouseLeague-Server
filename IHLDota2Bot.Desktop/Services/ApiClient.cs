@@ -54,8 +54,43 @@ public sealed class ApiClient(HttpClient http)
             JsonOptions,
             ct
         );
+
+        // 400 (name breaks the rules) and 409 (Steam account already registered)
+        // carry a reason the player can act on; surface it instead of a generic error.
+        if (
+            response.StatusCode
+            is System.Net.HttpStatusCode.BadRequest
+                or System.Net.HttpStatusCode.Conflict
+        )
+        {
+            throw new ApiRefusedException(
+                await ReadErrorAsync(response, ct) ?? "The server refused the registration."
+            );
+        }
+
         response.EnsureSuccessStatusCode();
         return await response.Content.ReadFromJsonAsync<AuthResultResponse>(JsonOptions, ct);
+    }
+
+    /// <summary>Reads the <c>{ "error": "…" }</c> body the server sends with a refusal.</summary>
+    private static async Task<string?> ReadErrorAsync(
+        HttpResponseMessage response,
+        CancellationToken ct
+    )
+    {
+        try
+        {
+            using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
+            return
+                json.RootElement.TryGetProperty("error", out var error)
+                && error.ValueKind == JsonValueKind.String
+                ? error.GetString()
+                : null;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
     }
 
     // ── "Me" reads (act as the signed-in player) ──
@@ -111,3 +146,9 @@ public sealed class ApiClient(HttpClient http)
         return await response.Content.ReadFromJsonAsync<QueueOperationResponse>(JsonOptions, ct);
     }
 }
+
+/// <summary>
+/// The server understood the request and refused it, with a reason meant for the
+/// player (for example a display name that breaks the naming rules).
+/// </summary>
+public sealed class ApiRefusedException(string message) : System.Exception(message);

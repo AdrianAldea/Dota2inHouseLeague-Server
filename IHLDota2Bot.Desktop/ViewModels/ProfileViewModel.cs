@@ -101,7 +101,7 @@ public partial class ProfileViewModel : ViewModelBase
         }
         catch
         {
-            SeedMock();
+            // Keep the last real stats; a sample rating would look like the player's own.
             IsOffline = true;
         }
     }

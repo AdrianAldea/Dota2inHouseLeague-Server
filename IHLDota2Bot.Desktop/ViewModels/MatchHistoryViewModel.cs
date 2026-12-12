@@ -70,7 +70,7 @@ public partial class MatchHistoryViewModel : ViewModelBase
         }
         catch
         {
-            SeedMock();
+            // Keep the last real history; sample matches would look like the player's own.
             IsOffline = true;
         }
     }

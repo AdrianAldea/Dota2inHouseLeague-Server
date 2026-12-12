@@ -50,7 +50,7 @@ public partial class LeaderboardViewModel : ViewModelBase
         }
         catch
         {
-            SeedMock();
+            // Keep the last real leaderboard; sample data would look like real players.
             IsOffline = true;
         }
         finally

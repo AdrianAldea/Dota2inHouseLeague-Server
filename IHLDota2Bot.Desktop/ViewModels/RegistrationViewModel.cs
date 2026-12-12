@@ -25,6 +25,9 @@ public partial class RegistrationViewModel : ViewModelBase
 
     public string SteamId { get; }
 
+    /// <summary>Shown under the name field so players know the rules before submitting.</summary>
+    public string NameRules => "2 to 32 characters. No @, <, > or ` (names are posted in Discord).";
+
     /// <summary>Design-time / fallback constructor.</summary>
     public RegistrationViewModel() => SteamId = "—";
 
@@ -53,6 +56,11 @@ public partial class RegistrationViewModel : ViewModelBase
             var ok = await _auth.RegisterAsync(Username.Trim());
             if (!ok)
                 Error = "Registration failed. Please try again.";
+        }
+        catch (ApiRefusedException refused)
+        {
+            // e.g. the name breaks the rules, or this Steam account is already registered.
+            Error = refused.Message;
         }
         catch (Exception)
         {
