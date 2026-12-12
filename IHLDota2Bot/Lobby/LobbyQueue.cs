@@ -11,6 +11,13 @@ namespace IHLDota2Bot;
 /// (or any other UI/transport). It exposes events that subscribers (e.g.
 /// <see cref="LobbyPoolManager"/>) translate into Discord broadcasts or any
 /// other side effect. Tests can drive the queue without mocking I/O.
+///
+/// Lifecycle: there is always exactly one open lobby (<see cref="GetCurrentLobby"/>,
+/// state <see cref="LobbyState.Waiting"/>) that players join. The moment it locks
+/// (everyone ready, or an admin force-start) it leaves the queue for launch and a
+/// fresh, empty lobby opens in its place, so players can keep queueing while the
+/// previous lobby is launching or its match is running. A new lobby only ever
+/// contains players who explicitly joined it.
 /// </summary>
 public class LobbyQueue
 {
@@ -53,10 +60,12 @@ public class LobbyQueue
         bool added = false;
         bool lobbyFull = false;
         Player? player;
+        Lobby joinedLobby;
         string message;
 
         lock (lockObject)
         {
+            joinedLobby = currentLobby;
             player = registeredPlayers.FirstOrDefault(p => p.UserId == userId);
             if (player == null)
             {
@@ -75,14 +84,20 @@ public class LobbyQueue
                 player.SteamId = steamId;
             }
 
-            if (player.CurrentLobbyId != null)
+            if (player.CurrentLobbyId == currentLobby.Id)
             {
                 message =
                     $"{username} is already in lobby {player.CurrentLobbyId} ({currentLobby.Players.Count}/{PlayersPerLobby})";
             }
+            else if (player.CurrentLobbyId != null)
+            {
+                message =
+                    $"{username} is already in lobby {player.CurrentLobbyId}, which is starting or in progress";
+            }
             else if (currentLobby.Players.Count >= PlayersPerLobby)
             {
-                message = $"Current lobby is full ({currentLobby.Players.Count}/{PlayersPerLobby})";
+                message =
+                    $"Current lobby is full ({currentLobby.Players.Count}/{PlayersPerLobby}). A new lobby opens as soon as everyone in it is ready; join again then.";
             }
             else
             {
@@ -105,11 +120,11 @@ public class LobbyQueue
         if (added)
             PlayerJoined?.Invoke(
                 this,
-                new PlayerJoinedEventArgs { Player = player, Lobby = currentLobby }
+                new PlayerJoinedEventArgs { Player = player, Lobby = joinedLobby }
             );
 
         if (lobbyFull)
-            LobbyFull?.Invoke(this, new LobbyFullEventArgs { Lobby = currentLobby });
+            LobbyFull?.Invoke(this, new LobbyFullEventArgs { Lobby = joinedLobby });
 
         logger.LogInformation("{Message}", message);
         return Task.FromResult(new QueueOperationResponse { Success = added, Message = message });
@@ -129,6 +144,14 @@ public class LobbyQueue
             {
                 message = "You are not in the queue";
             }
+            else if (IsLockedUnlocked(player.CurrentLobbyId))
+            {
+                // The lobby already left the queue for launch. Letting the player
+                // drop out here would free them to join the next lobby while still
+                // seated in this match; an admin kick or the launch timeout releases them.
+                message =
+                    $"{player.Username} can't leave: lobby {player.CurrentLobbyId} is starting or in progress";
+            }
             else
             {
                 lobby = lobbies.FirstOrDefault(l => l.Id == player.CurrentLobbyId);
@@ -137,7 +160,7 @@ public class LobbyQueue
                 player.IsReady = false;
                 removed = true;
                 message =
-                    $"{player.Username} left the queue ({currentLobby.Players.Count}/{PlayersPerLobby})";
+                    $"{player.Username} left the queue ({lobby?.Players.Count ?? 0}/{PlayersPerLobby})";
             }
         }
 
@@ -160,6 +183,11 @@ public class LobbyQueue
             if (player == null || player.CurrentLobbyId == null)
             {
                 message = "You are not in a lobby";
+            }
+            else if (IsLockedUnlocked(player.CurrentLobbyId))
+            {
+                message =
+                    $"{player.Username} can't unready: lobby {player.CurrentLobbyId} is starting or in progress";
             }
             else if (!player.IsReady)
             {
@@ -202,7 +230,7 @@ public class LobbyQueue
                 player.IsReady = false;
                 kicked = true;
                 message =
-                    $"{player.Username} was kicked from the lobby ({currentLobby.Players.Count}/{PlayersPerLobby}).";
+                    $"{player.Username} was kicked from the lobby ({lobby?.Players.Count ?? 0}/{PlayersPerLobby}).";
             }
         }
 
@@ -219,6 +247,7 @@ public class LobbyQueue
     public Task<QueueOperationResponse> ForceLobbyReadyAsync()
     {
         Lobby lobby;
+        Lobby newLobby;
         int count;
 
         lock (lockObject)
@@ -234,12 +263,13 @@ public class LobbyQueue
 
             foreach (var p in currentLobby.Players)
                 p.IsReady = true;
-            currentLobby.State = LobbyState.Ready;
             lobby = currentLobby;
+            newLobby = LockAndRotateUnlocked(lobby);
             count = lobby.Players.Count;
         }
 
         LobbyReady?.Invoke(this, new LobbyReadyEventArgs { Lobby = lobby });
+        RaiseLobbyCreated(newLobby);
 
         var message = $"Lobby {lobby.Id} force-started with {count} player(s).";
         logger.LogInformation("{Message}", message);
@@ -328,12 +358,17 @@ public class LobbyQueue
         }
     }
 
-    /// <summary>The given player's own membership/ready state in the current lobby.</summary>
+    /// <summary>
+    /// The given player's own membership/ready state: in the open lobby, or in a
+    /// lobby that has locked and is launching or playing its match.
+    /// </summary>
     public MyQueueStateResponse GetPlayerQueueState(ulong userId)
     {
         lock (lockObject)
         {
-            var player = currentLobby.Players.FirstOrDefault(p => p.UserId == userId);
+            var player = registeredPlayers.FirstOrDefault(p =>
+                p.UserId == userId && p.CurrentLobbyId != null
+            );
             return new MyQueueStateResponse
             {
                 InQueue = player != null,
@@ -345,7 +380,9 @@ public class LobbyQueue
     public Task<QueueOperationResponse> MarkPlayerReadyAsync(ulong userId)
     {
         Player? player;
+        Lobby? playerLobby = null;
         Lobby? readyLobby = null;
+        Lobby? newLobby = null;
         bool changed = false;
         string message;
 
@@ -364,18 +401,21 @@ public class LobbyQueue
             {
                 player.IsReady = true;
                 changed = true;
-                if (CheckLobbyAllReadyUnlocked(player.CurrentLobbyId))
+                playerLobby = lobbies.FirstOrDefault(l => l.Id == player.CurrentLobbyId);
+                if (playerLobby != null && CheckLobbyAllReadyUnlocked(playerLobby.Id))
                 {
-                    readyLobby = lobbies.FirstOrDefault(l => l.Id == player.CurrentLobbyId);
-                    if (readyLobby != null)
-                        readyLobby.State = LobbyState.Ready;
+                    readyLobby = playerLobby;
+                    newLobby = LockAndRotateUnlocked(readyLobby);
                 }
                 message = $"{player.Username} marked as ready";
             }
         }
 
-        if (changed)
-            PlayerReady?.Invoke(this, new PlayerReadyEventArgs { Player = player! });
+        if (changed && playerLobby != null)
+            PlayerReady?.Invoke(
+                this,
+                new PlayerReadyEventArgs { Player = player!, Lobby = playerLobby }
+            );
 
         logger.LogInformation("{Message}", message);
 
@@ -384,6 +424,9 @@ public class LobbyQueue
             LobbyReady?.Invoke(this, new LobbyReadyEventArgs { Lobby = readyLobby });
             logger.LogInformation("Lobby {LobbyId} is READY! All players ready.", readyLobby.Id);
         }
+
+        if (newLobby != null)
+            RaiseLobbyCreated(newLobby);
 
         return Task.FromResult(new QueueOperationResponse { Success = changed, Message = message });
     }
@@ -396,52 +439,118 @@ public class LobbyQueue
         return lobby.Players.Count == PlayersPerLobby && lobby.Players.All(p => p.IsReady);
     }
 
+    /// <summary>
+    /// Settles a lobby whose match is over: marks it finished and frees its players
+    /// so they can queue again. Players are never carried into another lobby; they
+    /// rejoin explicitly. Only when the finished lobby is still the open one (an
+    /// admin finishing a lobby that never locked) does a fresh lobby replace it.
+    /// Idempotent: unknown or already-finished lobbies are a no-op.
+    /// </summary>
     public Task FinishLobbyAsync(string lobbyId)
     {
         Lobby? lobby;
-        Lobby? newLobby = null;
+        Lobby? newLobby;
 
         lock (lockObject)
         {
             lobby = lobbies.FirstOrDefault(l => l.Id == lobbyId);
-            if (lobby != null)
-            {
-                lobby.State = LobbyState.Finished;
-                lobby.FinishedAt = DateTime.UtcNow;
+            if (lobby == null || lobby.State == LobbyState.Finished)
+                return Task.CompletedTask;
 
-                foreach (var player in lobby.Players)
-                {
-                    player.CurrentLobbyId = null;
-                    player.IsReady = false;
-                }
-
-                newLobby = CreateLobbyUnlocked();
-                currentLobby = newLobby;
-            }
+            newLobby = SettleUnlocked(lobby);
         }
-
-        if (lobby == null)
-            return Task.CompletedTask;
 
         LobbyFinished?.Invoke(this, new LobbyFinishedEventArgs { Lobby = lobby });
         logger.LogInformation("Lobby {LobbyId} has finished.", lobby.Id);
 
         if (newLobby != null)
-        {
-            LobbyCreated?.Invoke(this, new LobbyCreatedEventArgs { Lobby = newLobby });
-            logger.LogInformation(
-                "New lobby created: {LobbyId} with {Count} players",
-                newLobby.Id,
-                newLobby.Players.Count
-            );
-
-            if (newLobby.Players.Count == PlayersPerLobby)
-                LobbyFull?.Invoke(this, new LobbyFullEventArgs { Lobby = newLobby });
-        }
+            RaiseLobbyCreated(newLobby);
 
         return Task.CompletedTask;
     }
 
+    /// <summary>
+    /// Cancels a lobby that will never play (for example no Steam bot became
+    /// free in time): marks it finished and frees its players so they can join
+    /// the open lobby again. Unlike <see cref="FinishLobbyAsync"/> this raises no
+    /// <see cref="LobbyFinished"/>; the caller announces why the lobby was dropped.
+    /// Returns false for an unknown or already-finished lobby.
+    /// </summary>
+    public bool DisbandLobby(string lobbyId)
+    {
+        Lobby? newLobby;
+
+        lock (lockObject)
+        {
+            var lobby = lobbies.FirstOrDefault(l => l.Id == lobbyId);
+            if (lobby == null || lobby.State == LobbyState.Finished)
+                return false;
+
+            newLobby = SettleUnlocked(lobby);
+        }
+
+        logger.LogInformation("Lobby {LobbyId} was disbanded.", lobbyId);
+
+        if (newLobby != null)
+            RaiseLobbyCreated(newLobby);
+
+        return true;
+    }
+
+    /// <summary>
+    /// Marks <paramref name="lobby"/> finished and frees its players. If it was
+    /// the open lobby, opens and returns a fresh one (raise its event outside the lock).
+    /// </summary>
+    private Lobby? SettleUnlocked(Lobby lobby)
+    {
+        lobby.State = LobbyState.Finished;
+        lobby.FinishedAt = DateTime.UtcNow;
+
+        foreach (var player in lobby.Players)
+        {
+            // Guard against a player who has already moved on to another lobby.
+            if (player.CurrentLobbyId == lobby.Id)
+            {
+                player.CurrentLobbyId = null;
+                player.IsReady = false;
+            }
+        }
+
+        if (!ReferenceEquals(lobby, currentLobby))
+            return null;
+
+        currentLobby = CreateLobbyUnlocked();
+        return currentLobby;
+    }
+
+    /// <summary>
+    /// Locks <paramref name="lobby"/> for launch and, if it was the open lobby,
+    /// opens a fresh empty one so the queue keeps accepting players while the
+    /// locked lobby launches and plays. Returns the new open lobby.
+    /// </summary>
+    private Lobby LockAndRotateUnlocked(Lobby lobby)
+    {
+        lobby.State = LobbyState.Ready;
+        if (ReferenceEquals(lobby, currentLobby))
+            currentLobby = CreateLobbyUnlocked();
+        return currentLobby;
+    }
+
+    /// <summary>True when the lobby has left the queue (launching, playing or finished).</summary>
+    private bool IsLockedUnlocked(string lobbyId) =>
+        lobbies.FirstOrDefault(l => l.Id == lobbyId) is { State: not LobbyState.Waiting };
+
+    private void RaiseLobbyCreated(Lobby lobby)
+    {
+        LobbyCreated?.Invoke(this, new LobbyCreatedEventArgs { Lobby = lobby });
+        logger.LogInformation("New lobby created: {LobbyId}", lobby.Id);
+    }
+
+    /// <summary>
+    /// Opens a new, empty lobby. It deliberately does not pull in registered
+    /// players who aren't seated: that set includes people who left the queue,
+    /// were kicked or just finished a match, and none of them asked to play again.
+    /// </summary>
     private Lobby CreateLobbyUnlocked()
     {
         var lobby = new Lobby
@@ -452,19 +561,6 @@ public class LobbyQueue
             CreatedAt = DateTime.UtcNow,
         };
         lobbies.Add(lobby);
-
-        var availablePlayers = registeredPlayers
-            .Where(p => p.CurrentLobbyId == null)
-            .Take(PlayersPerLobby)
-            .ToList();
-
-        foreach (var player in availablePlayers)
-        {
-            lobby.Players.Add(player);
-            player.CurrentLobbyId = lobby.Id;
-            player.IsReady = false;
-        }
-
         return lobby;
     }
 

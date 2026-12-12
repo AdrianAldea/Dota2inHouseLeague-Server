@@ -56,6 +56,8 @@ public class LobbyPoolManagerTests
             steamGcPool,
             new IHLDota2Bot.Telemetry.GameMetrics(),
             steamOptions,
+            Options.Create(new LeagueOptions()),
+            TimeProvider.System,
             Mock.Of<ILogger<LobbyPoolManager>>()
         );
     }

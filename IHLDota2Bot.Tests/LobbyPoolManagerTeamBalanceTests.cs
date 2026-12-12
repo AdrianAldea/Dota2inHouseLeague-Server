@@ -91,10 +91,16 @@ public class LobbyPoolManagerTeamBalanceTests
                 }
             );
 
-        // No Steam client registered for the reserved account: the GC branch is
-        // skipped (logged), but the match must still be persisted with balanced teams.
+        // A logged-on bot is required before a match is persisted (a lobby with no
+        // usable bot waits instead), so hand the pool a healthy client.
+        var gcClient = new Mock<ISteamGcClient>();
+        gcClient.SetupGet(c => c.IsLoggedOn).Returns(true);
+        gcClient.SetupGet(c => c.GcReady).Returns(Task.CompletedTask);
+        gcClient
+            .Setup(c => c.CreateLobbyAsync(It.IsAny<Common.Requests.CreateLobbyRequest>()))
+            .Returns(Task.CompletedTask);
         var gcPool = new Mock<ISteamGcClientPool>();
-        gcPool.Setup(p => p.GetByUsername(It.IsAny<string>())).Returns((ISteamGcClient?)null);
+        gcPool.Setup(p => p.GetByUsername(It.IsAny<string>())).Returns(gcClient.Object);
 
         var accountPool = new SteamAccountPool(Mock.Of<ILogger<SteamAccountPool>>());
         await accountPool.RegisterAccountAsync("botacct", "pw");
@@ -118,6 +124,8 @@ public class LobbyPoolManagerTeamBalanceTests
             gcPool.Object,
             new GameMetrics(),
             Options.Create(new SteamOptions()),
+            Options.Create(new LeagueOptions()),
+            TimeProvider.System,
             Mock.Of<ILogger<LobbyPoolManager>>()
         );
 

@@ -10,14 +10,31 @@ namespace IHLDota2Bot;
 /// </summary>
 internal static class LobbyMessages
 {
-    public static string NoAvailableAccounts(string lobbyId) =>
-        $"No available Steam accounts for lobby {lobbyId}. Please wait...";
+    public static string NoAvailableAccounts(string lobbyId, TimeSpan waitTimeout) =>
+        $"No free Steam bot for lobby {lobbyId} right now. It starts automatically as soon as one is available (cancelled if none within {Describe(waitTimeout)}).";
 
-    public static string PersistFailed(string lobbyId, string accountUsername) =>
-        $"⚠️ Lobby {lobbyId} could not be persisted to the database. Account {accountUsername} released; please retry.";
+    public static string PersistFailed(
+        string lobbyId,
+        string accountUsername,
+        TimeSpan retryDelay
+    ) =>
+        $"⚠️ Lobby {lobbyId} could not be saved to the database. Account {accountUsername} released; retrying in {Describe(retryDelay)}.";
 
-    public static string LaunchFailed(string lobbyId, string accountUsername) =>
-        $"⚠️ Lobby {lobbyId} could not be created on Steam. Match cancelled and account {accountUsername} released; please retry.";
+    public static string LaunchFailed(
+        string lobbyId,
+        string accountUsername,
+        TimeSpan retryDelay
+    ) =>
+        $"⚠️ Lobby {lobbyId} could not be created on Steam. Match cancelled and account {accountUsername} released; retrying in {Describe(retryDelay)}.";
+
+    public static string BotWaitTimedOut(string lobbyId, TimeSpan waitTimeout) =>
+        $"⏱️ Lobby {lobbyId} could not get a working Steam bot within {Describe(waitTimeout)} and was cancelled. Players released: use !join to queue again.";
+
+    public static string LobbyStartTimedOut(string lobbyId, TimeSpan startTimeout) =>
+        $"⏱️ Lobby {lobbyId} did not start within {Describe(startTimeout)} (not everyone took a slot). Cancelling the match; players can !join again.";
+
+    public static string LobbyCancelled(string lobbyId) =>
+        $"Lobby {lobbyId} was cancelled before it started. Players released: use !join to queue again.";
 
     public static string LobbyReady(
         string lobbyId,
@@ -57,6 +74,19 @@ internal static class LobbyMessages
 
     public static string GameFinished(string lobbyId, string accountLabel) =>
         $"GAME FINISHED: {lobbyId} | Account {accountLabel} released";
+
+    /// <summary>"15 minutes", "30 seconds", "1 minute 30 seconds".</summary>
+    internal static string Describe(TimeSpan span)
+    {
+        var minutes = (int)span.TotalMinutes;
+        var seconds = span.Seconds;
+        var parts = new List<string>();
+        if (minutes > 0)
+            parts.Add(minutes == 1 ? "1 minute" : $"{minutes} minutes");
+        if (seconds > 0 || minutes == 0)
+            parts.Add(seconds == 1 ? "1 second" : $"{seconds} seconds");
+        return string.Join(" ", parts);
+    }
 
     /// <summary>Fallback line when the GC reported a result but the DB write produced no match row.</summary>
     public static string MatchFinishedFallback(

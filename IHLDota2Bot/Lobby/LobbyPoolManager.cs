@@ -23,8 +23,21 @@ public class LobbyPoolManager : IHostedService
     private readonly GameMetrics gameMetrics;
     private readonly ILogger<LobbyPoolManager> logger;
     private readonly SteamOptions steamOptions;
+    private readonly LeagueOptions leagueOptions;
+    private readonly TimeProvider timeProvider;
     private readonly Dictionary<string, LobbySession> activeSessions = new();
+
+    // Lobbies everyone readied that don't have a Steam bot yet: waiting for one
+    // to free up, or backing off after a failed launch. Guarded by lockObject.
+    private readonly Dictionary<string, PendingLaunch> pendingLaunches = new();
     private readonly Lock lockObject = new();
+
+    // Serialises "pick the next pending lobby + reserve a bot + launch" so two
+    // triggers (a lobby readying, a bot freeing up, the sweep) can't race for
+    // the same lobby or launch lobbies out of order.
+    private readonly SemaphoreSlim launchGate = new(1, 1);
+    private CancellationTokenSource? sweepCts;
+    private Task? sweepTask;
 
     public event EventHandler<GameReadyEventArgs>? GameReady;
     public event EventHandler<GameStartedEventArgs>? GameStarted;
@@ -39,6 +52,8 @@ public class LobbyPoolManager : IHostedService
         ISteamGcClientPool steamGcPool,
         GameMetrics gameMetrics,
         IOptions<SteamOptions> steamOptions,
+        IOptions<LeagueOptions> leagueOptions,
+        TimeProvider timeProvider,
         ILogger<LobbyPoolManager> logger
     )
     {
@@ -50,6 +65,8 @@ public class LobbyPoolManager : IHostedService
         ArgumentNullException.ThrowIfNull(steamGcPool);
         ArgumentNullException.ThrowIfNull(gameMetrics);
         ArgumentNullException.ThrowIfNull(steamOptions);
+        ArgumentNullException.ThrowIfNull(leagueOptions);
+        ArgumentNullException.ThrowIfNull(timeProvider);
         ArgumentNullException.ThrowIfNull(logger);
 
         this.accountPool = accountPool;
@@ -60,6 +77,8 @@ public class LobbyPoolManager : IHostedService
         this.steamGcPool = steamGcPool;
         this.gameMetrics = gameMetrics;
         this.steamOptions = steamOptions.Value;
+        this.leagueOptions = leagueOptions.Value;
+        this.timeProvider = timeProvider;
         this.logger = logger;
 
         // Expose live queue depth to the observable gauge (snapshotted under the
@@ -87,9 +106,54 @@ public class LobbyPoolManager : IHostedService
         }
 
         await ReconcileStaleInProgressMatchesAsync(cancellationToken);
+
+        sweepCts = new CancellationTokenSource();
+        sweepTask = RunSweepLoopAsync(sweepCts.Token);
     }
 
-    public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+    public async Task StopAsync(CancellationToken cancellationToken)
+    {
+        if (sweepCts == null || sweepTask == null)
+            return;
+
+        await sweepCts.CancelAsync();
+        try
+        {
+            await sweepTask.WaitAsync(cancellationToken);
+        }
+        catch (OperationCanceledException)
+        {
+            // Expected on shutdown.
+        }
+    }
+
+    /// <summary>
+    /// Periodically runs <see cref="SweepAsync"/> so lobbies waiting for a bot get
+    /// launched when one becomes usable (e.g. a bot finishing its Steam login),
+    /// and stalled lobbies are timed out instead of sitting Ready forever.
+    /// </summary>
+    private async Task RunSweepLoopAsync(CancellationToken cancellationToken)
+    {
+        using var timer = new PeriodicTimer(leagueOptions.LobbySweepInterval, timeProvider);
+        try
+        {
+            while (await timer.WaitForNextTickAsync(cancellationToken))
+            {
+                try
+                {
+                    await SweepAsync();
+                }
+                catch (Exception ex)
+                {
+                    logger.LogError(ex, "Lobby sweep failed; will retry on the next tick");
+                }
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // Shutdown.
+        }
+    }
 
     /// <summary>
     /// On startup, the in-memory <c>activeSessions</c> dictionary is empty —
@@ -247,43 +311,141 @@ public class LobbyPoolManager : IHostedService
     private void OnLobbyReady(object? sender, LobbyReadyEventArgs e) =>
         RunHandlerSafely(nameof(OnLobbyReady), () => HandleLobbyReadyAsync(e));
 
+    private sealed class PendingLaunch
+    {
+        public required Lobby Lobby { get; init; }
+
+        /// <summary>When everyone readied; the bot-wait timeout counts from here.</summary>
+        public required DateTimeOffset ReadyAt { get; init; }
+
+        /// <summary>Earliest time to try (again); pushed out after a failed launch.</summary>
+        public DateTimeOffset NotBefore { get; set; }
+
+        /// <summary>Whether the channel was already told this lobby is waiting for a bot.</summary>
+        public bool WaitAnnounced { get; set; }
+    }
+
     private async Task HandleLobbyReadyAsync(LobbyReadyEventArgs e)
     {
+        var now = timeProvider.GetUtcNow();
+        lock (lockObject)
+        {
+            pendingLaunches[e.Lobby.Id] = new PendingLaunch
+            {
+                Lobby = e.Lobby,
+                ReadyAt = now,
+                NotBefore = now,
+            };
+        }
+
+        await TryLaunchPendingAsync();
+    }
+
+    /// <summary>
+    /// Launches waiting lobbies, oldest first, for as long as a usable Steam bot is
+    /// free. A lobby with no bot stays pending (announced once) until a bot frees up
+    /// or the sweep times it out; a lobby whose launch failed is retried after
+    /// <see cref="LeagueOptions.LaunchRetryDelay"/>. Safe to call from any trigger.
+    /// </summary>
+    private async Task TryLaunchPendingAsync()
+    {
+        await launchGate.WaitAsync();
         try
         {
-            var lobby = e.Lobby;
-            var account = await accountPool.GetAvailableAccountAsync();
-
-            if (account == null)
+            while (true)
             {
-                var message = LobbyMessages.NoAvailableAccounts(lobby.Id);
-                logger.LogWarning("{Message}", message);
-                await discordClient.SendMessageAsync(message);
-                return;
-            }
-
-            LobbySession session;
-            lock (lockObject)
-            {
-                session = new LobbySession
+                var now = timeProvider.GetUtcNow();
+                PendingLaunch? next;
+                lock (lockObject)
                 {
-                    LobbyId = lobby.Id,
-                    AccountId = account.Id,
-                    Players = lobby.Players.ToList(),
-                    State = LobbySessionState.Ready,
-                    StartedAt = DateTime.UtcNow,
-                };
-                activeSessions[lobby.Id] = session;
-                lobby.SteamAccountId = account.Id;
-            }
+                    next = pendingLaunches
+                        .Values.Where(p => p.NotBefore <= now)
+                        .OrderBy(p => p.ReadyAt)
+                        .FirstOrDefault();
+                }
 
+                if (next == null)
+                    return;
+
+                var account = await accountPool.GetAvailableAccountAsync(IsUsableBot);
+                if (account == null)
+                {
+                    if (!next.WaitAnnounced)
+                    {
+                        next.WaitAnnounced = true;
+                        await SafeBroadcastAsync(
+                            LobbyMessages.NoAvailableAccounts(
+                                next.Lobby.Id,
+                                leagueOptions.BotWaitTimeout
+                            )
+                        );
+                    }
+                    return;
+                }
+
+                lock (lockObject)
+                {
+                    pendingLaunches.Remove(next.Lobby.Id);
+                }
+
+                if (!await LaunchAsync(next.Lobby, account))
+                {
+                    // Back off and keep the lobby (and its players) together; the
+                    // sweep retries it until the bot-wait timeout gives up on it.
+                    next.NotBefore = timeProvider.GetUtcNow() + leagueOptions.LaunchRetryDelay;
+                    next.WaitAnnounced = true;
+                    lock (lockObject)
+                    {
+                        pendingLaunches[next.Lobby.Id] = next;
+                    }
+                }
+            }
+        }
+        finally
+        {
+            launchGate.Release();
+        }
+    }
+
+    /// <summary>
+    /// A pool account is only worth reserving if its Steam client exists, is logged
+    /// on and has finished the GC handshake; otherwise CreateLobbyAsync would wait on
+    /// the handshake indefinitely and the lobby would sit Ready with no Dota lobby.
+    /// </summary>
+    private bool IsUsableBot(SteamAccount account) =>
+        steamGcPool.GetByUsername(account.Username) is { IsLoggedOn: true } client
+        && client.GcReady.IsCompletedSuccessfully;
+
+    /// <summary>
+    /// Persists the match and stands up the Dota lobby on the reserved bot. Returns
+    /// false when the launch failed and was rolled back (match cancelled, bot
+    /// released, no session left), so the caller can retry the lobby later.
+    /// </summary>
+    private async Task<bool> LaunchAsync(Lobby lobby, SteamAccount account)
+    {
+        LobbySession session;
+        lock (lockObject)
+        {
+            session = new LobbySession
+            {
+                LobbyId = lobby.Id,
+                AccountId = account.Id,
+                Players = lobby.Players.ToList(),
+                State = LobbySessionState.Ready,
+                StartedAt = timeProvider.GetUtcNow().UtcDateTime,
+            };
+            activeSessions[lobby.Id] = session;
+            lobby.SteamAccountId = account.Id;
+        }
+
+        try
+        {
             await accountPool.MarkAccountInUseAsync(account.Id, lobby.Id);
 
             // The DB write is the critical sync point. If we can't persist the match,
             // every later step is moot — players couldn't !report it, ELO wouldn't
             // apply, and the bookkeeping pool would leak this account forever. Roll
-            // the in-memory reservation back so the next try (or the next 10
-            // players) gets a clean slate.
+            // the in-memory reservation back so the retry gets a clean slate.
             bool matchPersisted = false;
             try
             {
@@ -336,11 +498,17 @@ public class LobbyPoolManager : IHostedService
                     lobby.SteamAccountId = null;
                 }
                 await accountPool.ReleaseAccountAsync(account.Id);
-                await SafeBroadcastAsync(LobbyMessages.PersistFailed(lobby.Id, account.Username));
-                return;
+                await SafeBroadcastAsync(
+                    LobbyMessages.PersistFailed(
+                        lobby.Id,
+                        account.Username,
+                        leagueOptions.LaunchRetryDelay
+                    )
+                );
+                return false;
             }
 
-            // Tell Steam to spin up the actual Dota 2 practice lobby and invite the 10 players.
+            // Tell Steam to spin up the actual Dota 2 practice lobby and invite the players.
             // The Steam GC operations run on the *specific* SteamGcClient for the reserved
             // pool account, so multiple concurrent lobbies can co-exist on distinct bots.
             // Name/password are derived from the lobby id (LobbyNaming) so the
@@ -348,176 +516,198 @@ public class LobbyPoolManager : IHostedService
             var lobbyName = LobbyNaming.For(lobby.Id);
             var lobbyPassword = LobbyNaming.For(lobby.Id);
 
+            // IsUsableBot vetted this client when the account was reserved, but it
+            // can drop off Steam in between. Without a client there is no Dota lobby,
+            // so treat it like any other failed launch rather than announcing a lobby
+            // that doesn't exist.
             var botClient = steamGcPool.GetByUsername(account.Username);
-            if (botClient == null)
+            if (botClient is not { IsLoggedOn: true })
             {
-                logger.LogError(
-                    "Lobby {LobbyId} reserved pool account {Username}, but no SteamGcClient is registered for that name. "
-                        + "Add the account via Steam:PoolAccounts in configuration, or use !add_account at runtime.",
+                logger.LogWarning(
+                    "Lobby {LobbyId} reserved pool account {Username}, but its Steam client is missing or logged off; rolling back",
                     lobby.Id,
                     account.Username
                 );
+                await RollbackLaunchAsync(lobby, account, session);
+                return false;
             }
-            else if (!botClient.IsLoggedOn)
+
+            // Subscribe before CreateLobbyAsync — the GC snapshot can land
+            // immediately. Handlers self-detach once they fire for this lobby, and
+            // the session keeps a detach hook so a cancelled/timed-out lobby
+            // doesn't leave them attached to the bot forever.
+            var lobbyId = lobby.Id;
+            EventHandler<LobbyLaunchedEventArgs>? handler = null;
+            EventHandler<MatchCompletedEventArgs>? completedHandler = null;
+            try
             {
-                logger.LogWarning(
-                    "Lobby {LobbyId} reserved pool account {Username}, but its Steam client isn't logged on yet. "
-                        + "Skipping CreateLobby / invites. Match still persisted; admin can invoke /admin/game/finished/{LobbyId} to release the account.",
-                    lobby.Id,
-                    account.Username,
-                    lobby.Id
-                );
-            }
-            else
-            {
-                // Subscribe before CreateLobbyAsync — the GC snapshot can land
-                // immediately. Handlers self-detach once they fire for this lobby.
-                // Hoisted out of the try so the catch can detach them on rollback.
-                var lobbyId = lobby.Id;
-                EventHandler<LobbyLaunchedEventArgs>? handler = null;
-                EventHandler<MatchCompletedEventArgs>? completedHandler = null;
-                try
+                var steamIds = lobby
+                    .Players.Select(p => ulong.TryParse(p.SteamId, out var id) ? id : 0UL)
+                    .Where(id => id > 0)
+                    .ToList();
+
+                if (steamIds.Count == 0)
                 {
-                    var steamIds = lobby
-                        .Players.Select(p => ulong.TryParse(p.SteamId, out var id) ? id : 0UL)
-                        .Where(id => id > 0)
-                        .ToList();
-
-                    if (steamIds.Count == 0)
-                    {
-                        logger.LogWarning(
-                            "Lobby {LobbyId} ready but no parsable Steam IDs among its players; auto-launch disabled",
-                            lobby.Id
-                        );
-                    }
-
-                    handler = async (_, args) =>
-                    {
-                        if (args.AppLobbyId != lobbyId)
-                            return;
-                        botClient.LobbyLaunched -= handler;
-                        logger.LogInformation(
-                            "Lobby {LobbyId} launched in Dota (DotaLobbyId={DotaLobbyId}); flipping to InProgress",
-                            lobbyId,
-                            args.DotaLobbyId
-                        );
-                        try
-                        {
-                            await NotifyGameStartedAsync(lobbyId);
-                        }
-                        catch (Exception ex)
-                        {
-                            logger.LogError(
-                                ex,
-                                "Failed to flip game-started state for lobby {LobbyId}",
-                                lobbyId
-                            );
-                        }
-                    };
-                    botClient.LobbyLaunched += handler;
-
-                    // The GC tells us the result when the match reaches POSTGAME.
-                    // Subscribe a self-detaching handler so the win is recorded and
-                    // posted to Discord without anyone having to !report it.
-                    completedHandler = async (_, args) =>
-                    {
-                        if (args.AppLobbyId != lobbyId)
-                            return;
-                        botClient.MatchCompleted -= completedHandler;
-                        try
-                        {
-                            await HandleMatchCompletedAsync(lobbyId, args);
-                        }
-                        catch (Exception ex)
-                        {
-                            logger.LogError(
-                                ex,
-                                "Failed to handle match completion for lobby {LobbyId}",
-                                lobbyId
-                            );
-                        }
-                    };
-                    botClient.MatchCompleted += completedHandler;
-
-                    await botClient.CreateLobbyAsync(
-                        new CreateLobbyRequest
-                        {
-                            AuthorId = account.Id,
-                            LobbyName = lobbyName,
-                            LobbyPassword = lobbyPassword,
-                            ExpectedSteamIds = steamIds,
-                            AppLobbyId = lobby.Id,
-                        }
-                    );
-
-                    if (steamIds.Count > 0)
-                    {
-                        botClient.InvitePlayersToLobby(steamIds);
-                    }
-                }
-                catch (Exception ex)
-                {
-                    // The Steam GC actively failed to stand up the Dota lobby, so — unlike
-                    // the bot-offline branches above, which deliberately keep the match for
-                    // an admin to finish — there is definitively no game for these players.
-                    // Don't announce a lobby that doesn't exist and don't leave the match
-                    // InProgress with the account reserved: detach the now-stale launch/
-                    // complete handlers and run the compensating rollback so the DB and
-                    // Steam agree and the players can re-queue.
-                    logger.LogError(
-                        ex,
-                        "Failed to create Dota lobby / send invites for {LobbyId}; rolling back reservation",
+                    logger.LogWarning(
+                        "Lobby {LobbyId} ready but no parsable Steam IDs among its players; auto-launch disabled",
                         lobby.Id
                     );
-                    if (handler != null)
-                        botClient.LobbyLaunched -= handler;
-                    if (completedHandler != null)
-                        botClient.MatchCompleted -= completedHandler;
-                    await RollbackLaunchAsync(lobby, account, session);
-                    return;
+                }
+
+                handler = async (_, args) =>
+                {
+                    if (args.AppLobbyId != lobbyId)
+                        return;
+                    botClient.LobbyLaunched -= handler;
+                    logger.LogInformation(
+                        "Lobby {LobbyId} launched in Dota (DotaLobbyId={DotaLobbyId}); flipping to InProgress",
+                        lobbyId,
+                        args.DotaLobbyId
+                    );
+                    try
+                    {
+                        await NotifyGameStartedAsync(lobbyId);
+                    }
+                    catch (Exception ex)
+                    {
+                        logger.LogError(
+                            ex,
+                            "Failed to flip game-started state for lobby {LobbyId}",
+                            lobbyId
+                        );
+                    }
+                };
+                botClient.LobbyLaunched += handler;
+
+                // The GC tells us the result when the match reaches POSTGAME.
+                // Subscribe a self-detaching handler so the win is recorded and
+                // posted to Discord without anyone having to !report it.
+                completedHandler = async (_, args) =>
+                {
+                    if (args.AppLobbyId != lobbyId)
+                        return;
+                    botClient.MatchCompleted -= completedHandler;
+                    try
+                    {
+                        await HandleMatchCompletedAsync(lobbyId, args);
+                    }
+                    catch (Exception ex)
+                    {
+                        logger.LogError(
+                            ex,
+                            "Failed to handle match completion for lobby {LobbyId}",
+                            lobbyId
+                        );
+                    }
+                };
+                botClient.MatchCompleted += completedHandler;
+
+                session.DetachGcHandlers = () =>
+                {
+                    botClient.LobbyLaunched -= handler;
+                    botClient.MatchCompleted -= completedHandler;
+                };
+
+                await botClient.CreateLobbyAsync(
+                    new CreateLobbyRequest
+                    {
+                        AuthorId = account.Id,
+                        LobbyName = lobbyName,
+                        LobbyPassword = lobbyPassword,
+                        ExpectedSteamIds = steamIds,
+                        AppLobbyId = lobby.Id,
+                    }
+                );
+
+                if (steamIds.Count > 0)
+                {
+                    botClient.InvitePlayersToLobby(steamIds);
                 }
             }
+            catch (Exception ex)
+            {
+                // The Steam GC actively failed to stand up the Dota lobby, so there is
+                // definitively no game for these players. Don't announce a lobby that
+                // doesn't exist and don't leave the match InProgress with the account
+                // reserved: detach the now-stale launch/complete handlers and run the
+                // compensating rollback so the DB and Steam agree; the caller retries.
+                logger.LogError(
+                    ex,
+                    "Failed to create Dota lobby / send invites for {LobbyId}; rolling back reservation",
+                    lobby.Id
+                );
+                if (handler != null)
+                    botClient.LobbyLaunched -= handler;
+                if (completedHandler != null)
+                    botClient.MatchCompleted -= completedHandler;
+                await RollbackLaunchAsync(lobby, account, session);
+                return false;
+            }
 
-            var readyMessage = LobbyMessages.LobbyReady(
-                lobby.Id,
-                lobbyName,
-                lobbyPassword,
-                account.Username
+            await SafeBroadcastAsync(
+                LobbyMessages.LobbyReady(lobby.Id, lobbyName, lobbyPassword, account.Username)
             );
-            logger.LogInformation("{Message}", readyMessage);
-            await discordClient.SendMessageAsync(readyMessage);
 
-            GameReady?.Invoke(
-                this,
-                new GameReadyEventArgs
-                {
-                    Lobby = lobby,
-                    Account = account,
-                    Session = session,
-                }
-            );
+            try
+            {
+                GameReady?.Invoke(
+                    this,
+                    new GameReadyEventArgs
+                    {
+                        Lobby = lobby,
+                        Account = account,
+                        Session = session,
+                    }
+                );
+            }
+            catch (Exception ex)
+            {
+                // The Dota lobby exists at this point; a misbehaving subscriber must
+                // not trigger the rollback below and orphan it.
+                logger.LogError(ex, "GameReady subscribers threw for lobby {LobbyId}", lobby.Id);
+            }
 
             // InProgress flip happens when SteamGcClient.LobbyLaunched fires
             // (i.e. all expected players have seated on team slots and the
-            // bot has sent CMsgGCPracticeLobbyLaunch). The handler is wired
-            // above, just before CreateLobbyAsync.
+            // bot has sent CMsgGCPracticeLobbyLaunch). If that never happens the
+            // sweep cancels the lobby after LeagueOptions.LobbyStartTimeout.
+            return true;
         }
         catch (Exception ex)
         {
-            logger.LogError(ex, "Error handling LobbyReady event");
+            // Unexpected failure outside the guarded steps: don't strand the bot.
+            logger.LogError(ex, "Error launching lobby {LobbyId}", lobby.Id);
+            await RollbackLaunchAsync(lobby, account, session);
+            return false;
         }
     }
 
     /// <summary>
     /// Compensating rollback for the window between persisting a match and the Steam GC
     /// actually creating the Dota lobby. The match was committed and the account reserved,
-    /// but the GC call threw — so there is no lobby. Cancel the DB match (no rating change),
-    /// release the pool account, drop the in-memory session, and tell the channel so the
-    /// players can re-queue. This closes the DB↔Steam consistency gap that would otherwise
+    /// but the launch failed — so there is no lobby. Cancel the DB match (no rating change),
+    /// release the pool account, drop the in-memory session, and tell the channel the
+    /// launch will be retried. This closes the DB↔Steam consistency gap that would otherwise
     /// leave an orphaned InProgress match until the next startup's stale reconciliation.
     /// </summary>
     private async Task RollbackLaunchAsync(Lobby lobby, SteamAccount account, LobbySession session)
     {
+        // If the GC got as far as creating the practice lobby (e.g. invites threw),
+        // leave it so the bot is clean for the retry. No-op when it has no lobby.
+        try
+        {
+            if (steamGcPool.GetByUsername(account.Username) is { } botClient)
+                await botClient.LeaveActiveLobbyAsync();
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(
+                ex,
+                "RollbackLaunchAsync: GC leave failed for lobby {LobbyId}",
+                lobby.Id
+            );
+        }
+
         try
         {
             // Null winner => Cancelled, no rating change; no-op if already settled.
@@ -560,10 +750,99 @@ public class LobbyPoolManager : IHostedService
         // lobby→finish lifecycle metric stays balanced against RecordMatchCreated.
         gameMetrics.RecordMatchFinished(
             GameMetrics.OutcomeCancelled,
-            DateTime.UtcNow - session.StartedAt
+            timeProvider.GetUtcNow().UtcDateTime - session.StartedAt
         );
 
-        await SafeBroadcastAsync(LobbyMessages.LaunchFailed(lobby.Id, account.Username));
+        await SafeBroadcastAsync(
+            LobbyMessages.LaunchFailed(lobby.Id, account.Username, leagueOptions.LaunchRetryDelay)
+        );
+    }
+
+    /// <summary>
+    /// Recovery pass, run on a timer (and directly by tests):
+    /// <list type="number">
+    /// <item>Cancels launched lobbies whose players never took their slots within
+    /// <see cref="LeagueOptions.LobbyStartTimeout"/>: the bot leaves the Dota lobby, the
+    /// match is cancelled, the bot is released and the players can queue again.</item>
+    /// <item>Disbands readied lobbies that got no working bot within
+    /// <see cref="LeagueOptions.BotWaitTimeout"/>, releasing their players.</item>
+    /// <item>Retries launching the lobbies still waiting.</item>
+    /// </list>
+    /// </summary>
+    internal async Task SweepAsync()
+    {
+        var now = timeProvider.GetUtcNow();
+
+        List<string> stalled;
+        lock (lockObject)
+        {
+            stalled = activeSessions
+                .Values.Where(s =>
+                    s.State == LobbySessionState.Ready
+                    && now.UtcDateTime - s.StartedAt >= leagueOptions.LobbyStartTimeout
+                )
+                .Select(s => s.LobbyId)
+                .ToList();
+        }
+
+        foreach (var lobbyId in stalled)
+        {
+            // Re-check: the lobby may have launched while we were working through the list.
+            if (GetSession(lobbyId) is not { State: LobbySessionState.Ready })
+                continue;
+
+            logger.LogWarning(
+                "Lobby {LobbyId} did not start within {Timeout}; cancelling",
+                lobbyId,
+                leagueOptions.LobbyStartTimeout
+            );
+            await SafeBroadcastAsync(
+                LobbyMessages.LobbyStartTimedOut(lobbyId, leagueOptions.LobbyStartTimeout)
+            );
+            await DestroyLobbyAsync(lobbyId);
+        }
+
+        List<PendingLaunch> expired;
+        await launchGate.WaitAsync();
+        try
+        {
+            lock (lockObject)
+            {
+                expired = pendingLaunches
+                    .Values.Where(p => now - p.ReadyAt >= leagueOptions.BotWaitTimeout)
+                    .ToList();
+                foreach (var pending in expired)
+                    pendingLaunches.Remove(pending.Lobby.Id);
+            }
+        }
+        finally
+        {
+            launchGate.Release();
+        }
+
+        foreach (var pending in expired)
+        {
+            logger.LogWarning(
+                "Lobby {LobbyId} got no working Steam bot within {Timeout}; disbanding",
+                pending.Lobby.Id,
+                leagueOptions.BotWaitTimeout
+            );
+            lobbyQueue.DisbandLobby(pending.Lobby.Id);
+            await SafeBroadcastAsync(
+                LobbyMessages.BotWaitTimedOut(pending.Lobby.Id, leagueOptions.BotWaitTimeout)
+            );
+        }
+
+        await TryLaunchPendingAsync();
+    }
+
+    /// <summary>Ids of readied lobbies still waiting for a Steam bot (oldest first).</summary>
+    internal List<string> GetPendingLaunchLobbyIds()
+    {
+        lock (lockObject)
+        {
+            return pendingLaunches.Values.OrderBy(p => p.ReadyAt).Select(p => p.Lobby.Id).ToList();
+        }
     }
 
     private void OnLobbyCreated(object? sender, LobbyCreatedEventArgs e) =>
@@ -608,12 +887,13 @@ public class LobbyPoolManager : IHostedService
         RunHandlerSafely(
             nameof(OnPlayerReady),
             () =>
-            {
-                var lobby = lobbyQueue.GetCurrentLobby();
-                return SafeBroadcastAsync(
-                    LobbyMessages.PlayerReady(e.Player.Username, lobby.ReadyCount, lobby.TotalCount)
-                );
-            }
+                SafeBroadcastAsync(
+                    LobbyMessages.PlayerReady(
+                        e.Player.Username,
+                        e.Lobby.ReadyCount,
+                        e.Lobby.TotalCount
+                    )
+                )
         );
 
     private void OnPlayerUnready(object? sender, PlayerUnreadyEventArgs e) =>
@@ -714,7 +994,7 @@ public class LobbyPoolManager : IHostedService
             else
             {
                 session.State = LobbySessionState.InProgress;
-                session.GameStartedAt = DateTime.UtcNow;
+                session.GameStartedAt = timeProvider.GetUtcNow().UtcDateTime;
             }
         }
 
@@ -746,7 +1026,7 @@ public class LobbyPoolManager : IHostedService
             else
             {
                 session.State = LobbySessionState.Finished;
-                session.FinishedAt = DateTime.UtcNow;
+                session.FinishedAt = timeProvider.GetUtcNow().UtcDateTime;
                 activeSessions.Remove(lobbyId);
             }
         }
@@ -763,8 +1043,12 @@ public class LobbyPoolManager : IHostedService
         // Lobby-ready → finish wall-clock time, tagged by how the match ended.
         gameMetrics.RecordMatchFinished(
             outcome,
-            (session.FinishedAt ?? DateTime.UtcNow) - session.StartedAt
+            (session.FinishedAt ?? timeProvider.GetUtcNow().UtcDateTime) - session.StartedAt
         );
+
+        // A finished/destroyed lobby's bot handlers would otherwise stay attached
+        // (they only self-detach when their own event fires).
+        session.DetachGcHandlers?.Invoke();
 
         // Each cleanup step is wrapped independently so a failure in step N
         // doesn't strand steps N+1..end. The previous form was sequential
@@ -812,6 +1096,16 @@ public class LobbyPoolManager : IHostedService
         {
             logger.LogError(ex, "NotifyGameFinishedAsync: GameFinished subscribers threw");
         }
+
+        // The bot this match held is free again: hand it to the next lobby waiting for one.
+        try
+        {
+            await TryLaunchPendingAsync();
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "NotifyGameFinishedAsync: launching a waiting lobby failed");
+        }
     }
 
     /// <summary>
@@ -825,6 +1119,29 @@ public class LobbyPoolManager : IHostedService
     /// </summary>
     public async Task DestroyLobbyAsync(string lobbyId)
     {
+        // A readied lobby still waiting for a bot has no session, match or account
+        // yet: just drop it from the launch queue and free its players.
+        bool wasPending;
+        await launchGate.WaitAsync();
+        try
+        {
+            lock (lockObject)
+            {
+                wasPending = pendingLaunches.Remove(lobbyId);
+            }
+        }
+        finally
+        {
+            launchGate.Release();
+        }
+
+        if (wasPending)
+        {
+            lobbyQueue.DisbandLobby(lobbyId);
+            await SafeBroadcastAsync(LobbyMessages.LobbyCancelled(lobbyId));
+            return;
+        }
+
         var session = GetSession(lobbyId);
         if (session == null)
         {
