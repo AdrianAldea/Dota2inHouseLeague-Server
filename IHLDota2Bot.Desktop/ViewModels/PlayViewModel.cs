@@ -14,7 +14,8 @@ namespace IHLDota2Bot.Desktop.ViewModels;
 /// <summary>
 /// The hero "Play" screen: join the queue, watch the lobby fill, ready up. When an
 /// <see cref="ApiClient"/> is available it polls <c>/queue/status</c> every 2s and maps
-/// it onto the slot grid; offline it shows sample data flagged via <see cref="IsOffline"/>.
+/// it onto the slot grid. When the server can't be reached it keeps the last state it
+/// had and flags <see cref="IsOffline"/>; sample data is only for the designer.
 /// </summary>
 public partial class PlayViewModel : ViewModelBase
 {
@@ -26,16 +27,74 @@ public partial class PlayViewModel : ViewModelBase
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(CanReadyUp))]
     [NotifyPropertyChangedFor(nameof(CanUnready))]
+    [NotifyPropertyChangedFor(nameof(CanLeave))]
+    [NotifyPropertyChangedFor(nameof(IsSearching))]
+    [NotifyPropertyChangedFor(nameof(LobbyHeading))]
+    [NotifyPropertyChangedFor(nameof(ReadyCheckText))]
     private bool _inQueue;
 
     /// <summary>Server-confirmed: the player is marked ready in the current lobby.</summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(CanReadyUp))]
     [NotifyPropertyChangedFor(nameof(CanUnready))]
+    [NotifyPropertyChangedFor(nameof(ReadyCheckText))]
     private bool _myReady;
 
-    public bool CanReadyUp => InQueue && !MyReady;
-    public bool CanUnready => InQueue && MyReady;
+    /// <summary>
+    /// Server-confirmed: the player's lobby filled and everyone readied, so it is now
+    /// starting or playing. They can't leave or unready, and aren't searching any more.
+    /// </summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanReadyUp))]
+    [NotifyPropertyChangedFor(nameof(CanUnready))]
+    [NotifyPropertyChangedFor(nameof(CanLeave))]
+    [NotifyPropertyChangedFor(nameof(IsSearching))]
+    [NotifyPropertyChangedFor(nameof(LobbyHeading))]
+    [NotifyPropertyChangedFor(nameof(ReadyCheckText))]
+    [NotifyPropertyChangedFor(nameof(SettingUpLobby))]
+    private bool _inMatch;
+
+    public bool CanReadyUp => InQueue && !InMatch && !MyReady;
+    public bool CanUnready => InQueue && !InMatch && MyReady;
+    public bool CanLeave => InQueue && !InMatch;
+    public bool IsSearching => InQueue && !InMatch;
+
+    /// <summary>
+    /// Everyone in the player's lobby is ready but the Dota lobby isn't up yet
+    /// (waiting for a free bot). Once it is, the match-found card takes over.
+    /// </summary>
+    public bool SettingUpLobby => InMatch && !MatchFound;
+
+    /// <summary>
+    /// The lobby card shows the open lobby. Once the player's own lobby has locked,
+    /// that is the next one, not theirs.
+    /// </summary>
+    public string LobbyHeading => InMatch ? "NEXT LOBBY" : "LIVE LOBBY";
+
+    /// <summary>When the open lobby's ready check removes players who aren't ready (UTC).</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ReadyCheckText))]
+    private DateTime? _readyCheckDeadline;
+
+    /// <summary>
+    /// "Lobby full! Ready up within 4:12 or you'll lose your seat." for a player in the
+    /// open lobby who still has to ready; null otherwise.
+    /// </summary>
+    public string? ReadyCheckText
+    {
+        get
+        {
+            if (!InQueue || InMatch || ReadyCheckDeadline is not { } deadline)
+                return null;
+            var left = deadline - DateTime.UtcNow;
+            if (left < TimeSpan.Zero)
+                left = TimeSpan.Zero;
+            var clock = $"{(int)left.TotalMinutes}:{left.Seconds:00}";
+            return MyReady
+                ? $"Lobby full! Waiting for the others to ready up ({clock} left)."
+                : $"Lobby full! Ready up within {clock} or you'll lose your seat.";
+        }
+    }
 
     [ObservableProperty]
     private int _playersReady;
@@ -46,16 +105,9 @@ public partial class PlayViewModel : ViewModelBase
     [ObservableProperty]
     private bool _isOffline;
 
-    /// <summary>A lobby is currently forming/locked (ready-check phase).</summary>
-    [ObservableProperty]
-    private bool _lobbyFormed;
-
-    /// <summary>Everyone in the lobby is ready — match is good to go.</summary>
-    [ObservableProperty]
-    private bool _matchReady;
-
     /// <summary>The player has a current in-progress match (the match-found card is showing).</summary>
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(SettingUpLobby))]
     private bool _matchFound;
 
     [ObservableProperty]
@@ -86,6 +138,20 @@ public partial class PlayViewModel : ViewModelBase
         _timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
         _timer.Tick += async (_, _) => await RefreshAsync();
         _timer.Start();
+
+        // A new Play screen is created on every sign-in. Stop this one polling once
+        // its session ends, or each logout/login would add another poller (and the
+        // extra requests count against the player's rate limit).
+        session.Changed += OnSessionChanged;
+    }
+
+    private void OnSessionChanged(object? sender, EventArgs e)
+    {
+        if (_session is { IsAuthenticated: true })
+            return;
+        _timer?.Stop();
+        if (_session is not null)
+            _session.Changed -= OnSessionChanged;
     }
 
     [RelayCommand]
@@ -165,6 +231,9 @@ public partial class PlayViewModel : ViewModelBase
 
     public override async Task RefreshAsync()
     {
+        if (_session is { IsAuthenticated: false })
+            return;
+
         try
         {
             var status = await _api!.GetQueueStatusAsync();
@@ -177,17 +246,20 @@ public partial class PlayViewModel : ViewModelBase
             {
                 InQueue = mine.InQueue;
                 MyReady = mine.IsReady;
+                InMatch = mine.InMatch;
             }
 
             // Fetched on the same poll: the match-found card is the client-side
             // fallback for a missed Steam invite (teams + lobby password).
             ApplyMatch(await _api!.GetMyMatchAsync());
             IsOffline = false;
+
+            // The countdown text depends on the clock, not just the deadline.
+            OnPropertyChanged(nameof(ReadyCheckText));
         }
         catch
         {
-            if (Slots.Count == 0)
-                SeedMock();
+            // Keep the last state we had. Sample players here would look like a real lobby.
             IsOffline = true;
         }
     }
@@ -199,8 +271,9 @@ public partial class PlayViewModel : ViewModelBase
     {
         PlayersPerLobby = status.PlayersPerLobby;
         PlayersReady = status.PlayersReady;
-        LobbyFormed = !string.IsNullOrEmpty(status.CurrentLobbyId);
-        MatchReady = status.PlayersPerLobby > 0 && status.PlayersReady >= status.PlayersPerLobby;
+        ReadyCheckDeadline = status.ReadyCheckDeadline is { } deadline
+            ? DateTime.SpecifyKind(deadline, DateTimeKind.Utc)
+            : null;
 
         Slots.Clear();
         foreach (var player in status.Players)

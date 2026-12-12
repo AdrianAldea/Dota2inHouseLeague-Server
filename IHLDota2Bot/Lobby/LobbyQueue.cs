@@ -399,6 +399,9 @@ public class LobbyQueue
                 TotalRegistered = registeredPlayers.Count,
                 WaitingPlayers = registeredPlayers.Count(p => p.CurrentLobbyId == null),
                 ReadyCheckDeadline = currentLobby.ReadyCheckStartedAt + ReadyCheckTimeout,
+                LobbiesInProgress = lobbies.Count(l =>
+                    l.State is LobbyState.Ready or LobbyState.InProgress
+                ),
                 Players = currentLobby
                     .Players.Select(p => new QueuePlayerSummary
                     {
@@ -425,6 +428,7 @@ public class LobbyQueue
             {
                 InQueue = player != null,
                 IsReady = player?.IsReady ?? false,
+                InMatch = player != null && IsLockedUnlocked(player.CurrentLobbyId!),
             };
         }
     }

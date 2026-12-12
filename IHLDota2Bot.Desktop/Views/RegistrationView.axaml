@@ -57,8 +57,15 @@
           <TextBox
             Text="{Binding Username, Mode=TwoWay}"
             PlaceholderText="e.g. Dendi"
+            MaxLength="32"
             FontSize="15"
             CornerRadius="10"
+          />
+          <TextBlock
+            Text="{Binding NameRules}"
+            TextWrapping="Wrap"
+            FontSize="12"
+            Foreground="{DynamicResource TextMutedBrush}"
           />
         </StackPanel>
 

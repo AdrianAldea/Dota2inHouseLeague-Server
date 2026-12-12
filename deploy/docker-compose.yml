@@ -54,6 +54,9 @@ services:
       PlayerJwt__SigningKey: ${PLAYER_JWT_SIGNING_KEY:?Set PLAYER_JWT_SIGNING_KEY in deploy/.env}
       SteamAuth__PublicBaseUrl: https://${PUBLIC_HOSTNAME:?Set PUBLIC_HOSTNAME in deploy/.env}
       League__PlayersPerLobby: "10"
+      # Dota server region for league games (3 = Europe West, 8 = Stockholm,
+      # 9 = Europe East/Vienna, 1 = US West, 2 = US East). Pick the one nearest most players.
+      League__ServerRegion: ${DOTA_SERVER_REGION:-3}
       # The desktop client polls about once a second; 120/min per player leaves headroom.
       PlayerRateLimit__PermitLimit: "120"
       PlayerRateLimit__WindowSeconds: "60"

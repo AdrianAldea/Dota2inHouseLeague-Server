@@ -30,7 +30,7 @@
               Foreground="{DynamicResource AccentSolidBrush}"
             />
             <TextBlock
-              Text="Offline — sample data"
+              Text="Can't reach the league server. Retrying…"
               FontSize="12"
               FontWeight="SemiBold"
               Foreground="{DynamicResource TextSecondaryBrush}"

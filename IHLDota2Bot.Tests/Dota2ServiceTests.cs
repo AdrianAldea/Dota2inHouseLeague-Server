@@ -614,10 +614,62 @@ public class Dota2ServiceTests
         var result = await svc.ReportMatchAsync(1, MatchTeam.Radiant);
 
         Assert.Equal($"outcome {outcome}", result.Message);
-        if (announced)
-            Assert.Equal([$"outcome {outcome}"], sent);
-        else
+        if (!announced)
             Assert.Empty(sent);
+        else if (outcome == ReportMatchOutcome.Settled)
+            // A settled match gets the same result card as a GC-scored one.
+            Assert.Contains("confirmed by player reports", Assert.Single(sent));
+        else
+            Assert.Equal([$"outcome {outcome}"], sent);
+    }
+
+    [Fact]
+    public async Task ReportMatch_SettledByReports_PostsTheResultCardWithRatingChanges()
+    {
+        var sent = new List<string>();
+        var matchRepo = MatchRepoReturning(
+            new ReportMatchResult
+            {
+                Success = true,
+                Outcome = ReportMatchOutcome.Settled,
+                Message = "Match reported.",
+                RatingChange = (16, -16),
+                Match = new MatchSummary
+                {
+                    Id = Guid.NewGuid(),
+                    LobbyId = null,
+                    CreatedAt = DateTime.UtcNow,
+                    CompletedAt = DateTime.UtcNow,
+                    Status = MatchStatus.Completed,
+                    WinningTeam = MatchTeam.Radiant,
+                    Players =
+                    [
+                        new MatchPlayerSummary
+                        {
+                            UserId = 1,
+                            Username = "ana",
+                            Team = MatchTeam.Radiant,
+                            Won = true,
+                        },
+                        new MatchPlayerSummary
+                        {
+                            UserId = 2,
+                            Username = "bo",
+                            Team = MatchTeam.Dire,
+                            Won = false,
+                        },
+                    ],
+                },
+            }
+        );
+        var svc = CreateService(matchRepo: matchRepo.Object, discordMessages: sent);
+
+        await svc.ReportMatchAsync(1, MatchTeam.Radiant);
+
+        var card = Assert.Single(sent);
+        Assert.Contains("Radiant Victory!", card);
+        Assert.Contains("**Radiant:** ana (+16)", card);
+        Assert.Contains("**Dire:** bo (-16)", card);
     }
 
     [Fact]
@@ -649,7 +701,9 @@ public class Dota2ServiceTests
         var result = await svc.SettleMatchAsync(matchId, MatchTeam.Dire);
 
         Assert.True(result.Success);
-        Assert.Equal(["Match settled by an admin. Winner: Dire."], sent);
+        var card = Assert.Single(sent);
+        Assert.Contains("Dire Victory!", card);
+        Assert.Contains("settled by an admin", card);
         matchRepo.Verify(
             r => r.SettleMatchAsync(matchId, MatchTeam.Dire, It.IsAny<CancellationToken>()),
             Times.Once

@@ -206,6 +206,7 @@ public class MatchRepository : IMatchRepository
                 Message =
                     $"Match {match.Id} reported. Winner: {winner}. Δ Radiant {radiantDelta:+#;-#;0}, Dire {direDelta:+#;-#;0}.",
                 Match = await ToSummaryAsync(context, match, cancellationToken),
+                RatingChange = (radiantDelta, direDelta),
             };
         }
 
@@ -275,6 +276,7 @@ public class MatchRepository : IMatchRepository
             return await AlreadySettledAsync(match.Id, success: false, cancellationToken);
 
         string message;
+        (int Radiant, int Dire)? ratingChange = null;
         if (winningTeam is { } winner)
         {
             var (radiantDelta, direDelta) = await ApplyResultAsync(
@@ -283,6 +285,7 @@ public class MatchRepository : IMatchRepository
                 winner,
                 cancellationToken
             );
+            ratingChange = (radiantDelta, direDelta);
             message =
                 $"Match {match.Id} settled by an admin. Winner: {winner}. Δ Radiant {radiantDelta:+#;-#;0}, Dire {direDelta:+#;-#;0}.";
         }
@@ -302,6 +305,7 @@ public class MatchRepository : IMatchRepository
             Outcome = ReportMatchOutcome.Settled,
             Message = message,
             Match = await ToSummaryAsync(context, match, cancellationToken),
+            RatingChange = ratingChange,
         };
     }
 
@@ -337,6 +341,7 @@ public class MatchRepository : IMatchRepository
             return await AlreadySettledAsync(match.Id, success: true, cancellationToken);
 
         string message;
+        (int Radiant, int Dire)? ratingChange = null;
         if (winningTeam is { } winner)
         {
             var (radiantDelta, direDelta) = await ApplyResultAsync(
@@ -345,6 +350,7 @@ public class MatchRepository : IMatchRepository
                 winner,
                 cancellationToken
             );
+            ratingChange = (radiantDelta, direDelta);
             message =
                 $"Match {match.Id} completed. Winner: {winner}. Δ Radiant {radiantDelta:+#;-#;0}, Dire {direDelta:+#;-#;0}.";
         }
@@ -370,6 +376,7 @@ public class MatchRepository : IMatchRepository
             Outcome = ReportMatchOutcome.Settled,
             Message = message,
             Match = summary,
+            RatingChange = ratingChange,
         };
     }
 

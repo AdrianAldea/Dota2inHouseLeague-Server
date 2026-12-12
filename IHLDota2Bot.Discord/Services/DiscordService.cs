@@ -109,12 +109,7 @@ public class DiscordService : IHostedService, IAsyncDisposable
             return;
 
         var rawCommand = parts[0].ToUpperInvariant();
-        var command = rawCommand switch
-        {
-            "Q" => "QUEUE",
-            "HELP" => "COMMANDS",
-            _ => rawCommand,
-        };
+        var command = CommandAliases.Resolve(rawCommand);
 
         if (!Enum.TryParse(command, out DiscordAction action))
         {

@@ -1,4 +1,5 @@
 using IHLDota2Bot.Clients;
+using IHLDota2Bot.Common;
 using IHLDota2Bot.Common.DTOs;
 using IHLDota2Bot.Common.Requests;
 using IHLDota2Bot.Data.Entities;
@@ -19,6 +20,13 @@ public class Dota2Service : IDota2Service
 
     private const string NotRegisteredMessage =
         "You are not registered. Use `!register <steamId>` first.";
+
+    internal const string MatchNotStartedMessage =
+        "Your match hasn't started yet, so there's nothing to report. Join the Dota lobby and sit on your team's side; "
+        + "report the winner with `!report radiant|dire` once the game is over.";
+
+    internal static readonly string InvalidSteamIdMessage =
+        "That isn't the Steam ID of a personal Steam account. " + SteamIds.WhereToFind;
 
     internal const string PlayedPlayerCannotUnregisterMessage =
         "You've played league matches, so your record stays in the league history "
@@ -94,6 +102,13 @@ public class Dota2Service : IDota2Service
         // Register only persists the player. Opt-in to matchmaking happens via JoinQueueAsync
         // (the `!queue` command). Coupling these two would mean every !register surprises the
         // user with an immediate queue entry they didn't ask for.
+        //
+        // The bot invites this id to the Dota lobby and the game only launches once every
+        // invited player is seated, so a typo (or a Friend ID passed as-is) would leave
+        // nine other players waiting for a lobby that can never start.
+        if (!SteamIds.IsIndividual(request.SteamId))
+            throw new InvalidSteamIdException(request.SteamId);
+
         var steamIdString = request.SteamId.ToString();
 
         // Registration is trust-based (!register accepts any SteamId without ownership
@@ -221,7 +236,9 @@ public class Dota2Service : IDota2Service
 
         var message = "You have been unregistered from the league.";
         logger.LogInformation("Player {UserId} unregistered", userId);
-        await discordClient.SendMessageAsync($"Player <@{userId}> left the league.");
+        await discordClient.SendMessageAsync(
+            $"Player {PlayerMentions.For(userId, null)} left the league."
+        );
 
         return new QueueOperationResponse { Success = true, Message = message };
     }
@@ -268,6 +285,23 @@ public class Dota2Service : IDota2Service
         CancellationToken cancellationToken = default
     )
     {
+        // The match row exists from the moment the Dota lobby is created, before anyone
+        // has played. Refuse reports until the bot has launched the game: otherwise one
+        // player per team could settle (and move ratings on) a game that never happened.
+        // A match whose lobby has no live session (1v1 challenge, or the server restarted
+        // mid-game and lost track of it) can still be reported.
+        var current = await matchRepository.GetCurrentMatchForPlayerAsync(
+            reporterUserId,
+            cancellationToken
+        );
+        if (
+            current?.LobbyId is { Length: > 0 } lobbyId
+            && poolManager.GetSession(lobbyId) is { State: LobbySessionState.Ready }
+        )
+        {
+            return new QueueOperationResponse { Success = false, Message = MatchNotStartedMessage };
+        }
+
         var result = await matchRepository.ReportMatchAsync(
             reporterUserId,
             winningTeam,
@@ -277,7 +311,14 @@ public class Dota2Service : IDota2Service
         switch (result.Outcome)
         {
             case ReportMatchOutcome.Settled when result.Match != null:
-                await discordClient.SendMessageAsync(result.Message);
+                await discordClient.SendMessageAsync(
+                    LobbyMessages.MatchResult(
+                        result.Match,
+                        dotaMatchId: 0,
+                        result.RatingChange,
+                        "confirmed by player reports"
+                    )
+                );
                 await ReleaseLobbyAsync(result.Match);
                 break;
 
@@ -313,7 +354,16 @@ public class Dota2Service : IDota2Service
 
         if (result.Outcome == ReportMatchOutcome.Settled && result.Match != null)
         {
-            await discordClient.SendMessageAsync(result.Message);
+            await discordClient.SendMessageAsync(
+                result.Match.Status == MatchStatus.Cancelled
+                    ? $"Match `{result.Match.Id}` was cancelled by an admin; no rating change."
+                    : LobbyMessages.MatchResult(
+                        result.Match,
+                        dotaMatchId: 0,
+                        result.RatingChange,
+                        "settled by an admin"
+                    )
+            );
             await ReleaseLobbyAsync(result.Match);
         }
 
@@ -369,6 +419,11 @@ public class Dota2Service : IDota2Service
         CancellationToken cancellationToken = default
     )
     {
+        if (!SteamIds.IsIndividual(steamId))
+        {
+            return new QueueOperationResponse { Success = false, Message = InvalidSteamIdMessage };
+        }
+
         var steamIdString = steamId.ToString();
 
         // Same squat guard as RegisterPlayerAsync: !link accepts any SteamId, so
@@ -387,7 +442,9 @@ public class Dota2Service : IDota2Service
             return new QueueOperationResponse
             {
                 Success = false,
-                Message = "That Steam ID is already registered to another player.",
+                Message =
+                    "That Steam account is already registered to another league player. "
+                    + "If it's yours, ask a league admin to sort it out.",
             };
         }
 
@@ -569,7 +626,7 @@ public class Dota2Service : IDota2Service
             + (string.IsNullOrEmpty(reason) ? "" : $" Reason: {reason}");
         logger.LogInformation("Player {UserId} banned. Reason={Reason}", userId, reason);
         await discordClient.SendMessageAsync(
-            $"<@{userId}> has been banned."
+            $"{PlayerMentions.For(userId, updated.Username)} has been banned."
                 + (string.IsNullOrEmpty(reason) ? "" : $" Reason: {reason}")
         );
         return new QueueOperationResponse { Success = true, Message = msg };
@@ -597,7 +654,9 @@ public class Dota2Service : IDota2Service
 
         var msg = $"{updated.Username} has been unbanned.";
         logger.LogInformation("Player {UserId} unbanned", userId);
-        await discordClient.SendMessageAsync($"<@{userId}> has been unbanned.");
+        await discordClient.SendMessageAsync(
+            $"{PlayerMentions.For(userId, updated.Username)} has been unbanned."
+        );
         return new QueueOperationResponse { Success = true, Message = msg };
     }
 
@@ -647,11 +706,24 @@ public class Dota2Service : IDota2Service
 }
 
 /// <summary>
+/// Registration used a number that isn't a personal Steam account's SteamID64.
+/// Endpoints turn it into a 400 with a hint on where to find the right id.
+/// </summary>
+public sealed class InvalidSteamIdException(ulong steamId)
+    : ArgumentException(Dota2Service.InvalidSteamIdMessage)
+{
+    public ulong SteamId { get; } = steamId;
+}
+
+/// <summary>
 /// Registration tried to claim a Steam id that another league account already owns.
 /// Endpoints turn it into a 409 so the caller sees why instead of a server error.
 /// </summary>
 public sealed class SteamIdTakenException(string steamId)
-    : InvalidOperationException($"SteamId {steamId} is already registered to another player.")
+    : InvalidOperationException(
+        $"Steam account {steamId} is already registered to another league player. "
+            + "If it's yours (for example you signed up in the desktop app), ask a league admin to sort it out."
+    )
 {
     public string SteamId { get; } = steamId;
 }

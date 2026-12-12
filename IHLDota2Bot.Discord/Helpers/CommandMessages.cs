@@ -1,3 +1,5 @@
+using IHLDota2Bot.Common;
+
 namespace IHLDota2Bot.Discord.Helpers;
 
 /// <summary>
@@ -9,12 +11,15 @@ public static class CommandMessages
     // Authorization / generic
     public const string NotAuthorized = "You don't have permission to use that command.";
     public const string CouldNotResolveUser = "Could not resolve target user.";
-    public const string InvalidSteamId = "Invalid SteamID format.";
+    public static readonly string InvalidSteamId =
+        "That doesn't look like a Steam ID. " + SteamIds.WhereToFind;
     public const string PlayerNotRegistered = "Player is not registered.";
 
     // Usage hints
-    public const string RegisterUsage = "Usage: `!register <steamId>`";
-    public const string LinkUsage = "Usage: `!link <steamId>`";
+    public static readonly string RegisterUsage =
+        "Usage: `!register <Friend ID or SteamID64>`. " + SteamIds.WhereToFind;
+    public static readonly string LinkUsage =
+        "Usage: `!link <Friend ID or SteamID64>`. " + SteamIds.WhereToFind;
     public const string ReportUsage = "Usage: `!report radiant` | `!report dire`";
     public const string ReportWinnerInvalid = "Winner must be `radiant` or `dire`.";
     public const string ChallengeUsage = "Usage: `!challenge @user`";
@@ -57,7 +62,8 @@ public static class CommandMessages
     public const string PoolStatusFailed = "Failed to fetch pool status.";
 
     public static string RegisterSuccess(string username, string steamId) =>
-        $"You have successfully registered as {username} (SteamID: {steamId})!";
+        $"You're registered as {username} (SteamID64 {steamId}). Type `!queue` to join the next game; "
+        + "the bot will invite this Steam account to the Dota lobby.";
 
     public static string NoHelpFor(string command) =>
         $"No help available for `!{command}`. Try `!help` for the full list.";

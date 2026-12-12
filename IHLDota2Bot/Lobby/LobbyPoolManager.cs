@@ -515,11 +515,7 @@ public class LobbyPoolManager : IHostedService
                 }
                 await accountPool.ReleaseAccountAsync(account.Id);
                 await SafeBroadcastAsync(
-                    LobbyMessages.PersistFailed(
-                        lobby.Id,
-                        account.Username,
-                        leagueOptions.LaunchRetryDelay
-                    )
+                    LobbyMessages.PersistFailed(lobby.Id, leagueOptions.LaunchRetryDelay)
                 );
                 return false;
             }
@@ -648,6 +644,7 @@ public class LobbyPoolManager : IHostedService
                         ExpectedSteamIds = steamIds,
                         ExpectedTeams = expectedTeams,
                         AppLobbyId = lobby.Id,
+                        ServerRegion = leagueOptions.ServerRegion,
                     }
                 );
 
@@ -688,7 +685,6 @@ public class LobbyPoolManager : IHostedService
                     lobby.Id,
                     lobbyName,
                     lobbyPassword,
-                    account.Username,
                     TeamNames(MatchTeam.Radiant),
                     TeamNames(MatchTeam.Dire)
                 )
@@ -800,7 +796,7 @@ public class LobbyPoolManager : IHostedService
         );
 
         await SafeBroadcastAsync(
-            LobbyMessages.LaunchFailed(lobby.Id, account.Username, leagueOptions.LaunchRetryDelay)
+            LobbyMessages.LaunchFailed(lobby.Id, leagueOptions.LaunchRetryDelay)
         );
     }
 
@@ -849,7 +845,11 @@ public class LobbyPoolManager : IHostedService
                 leagueOptions.LobbyStartTimeout
             );
             await SafeBroadcastAsync(
-                LobbyMessages.LobbyStartTimedOut(lobbyId, leagueOptions.LobbyStartTimeout)
+                LobbyMessages.LobbyStartTimedOut(
+                    lobbyId,
+                    leagueOptions.LobbyStartTimeout,
+                    PlayersNotSeated(lobbyId)
+                )
             );
             await DestroyLobbyAsync(lobbyId);
         }
@@ -888,6 +888,36 @@ public class LobbyPoolManager : IHostedService
         await TryLaunchPendingAsync();
     }
 
+    /// <summary>
+    /// The players of a launched lobby whom its bot last saw off their team slot
+    /// (not in the Dota lobby yet, or on the wrong side). Empty when unknown.
+    /// </summary>
+    private List<Player> PlayersNotSeated(string lobbyId)
+    {
+        try
+        {
+            if (
+                GetSession(lobbyId) is not { } session
+                || accountPool.GetAccountById(session.AccountId) is not { } account
+                || steamGcPool.GetByUsername(account.Username) is not { } bot
+            )
+                return [];
+
+            var notSeated = (bot.PlayersNotSeated ?? []).ToHashSet();
+            return session
+                .Players.Where(p =>
+                    ulong.TryParse(p.SteamId, out var steamId) && notSeated.Contains(steamId)
+                )
+                .ToList();
+        }
+        catch (Exception ex)
+        {
+            // Naming the no-shows is a courtesy; never let it block the cancellation.
+            logger.LogWarning(ex, "Could not tell who was missing from lobby {LobbyId}", lobbyId);
+            return [];
+        }
+    }
+
     /// <summary>Ids of readied lobbies still waiting for a Steam bot (oldest first).</summary>
     internal List<string> GetPendingLaunchLobbyIds()
     {
@@ -904,7 +934,7 @@ public class LobbyPoolManager : IHostedService
             {
                 gameMetrics.RecordLobbyCreated();
                 return SafeBroadcastAsync(
-                    LobbyMessages.LobbyCreated(e.Lobby.Id, e.Lobby.Players.Count)
+                    LobbyMessages.LobbyCreated(e.Lobby.Players.Count, lobbyQueue.PlayersPerLobby)
                 );
             }
         );
@@ -988,7 +1018,7 @@ public class LobbyPoolManager : IHostedService
                         e.Lobby.Id,
                         lobbyQueue.PlayersPerLobby,
                         lobbyQueue.PlayersPerLobby,
-                        e.NotReadyPlayers.Select(p => p.UserId).ToList(),
+                        e.NotReadyPlayers,
                         lobbyQueue.ReadyCheckTimeout
                     )
                 )
@@ -1001,7 +1031,7 @@ public class LobbyPoolManager : IHostedService
                 SafeBroadcastAsync(
                     LobbyMessages.ReadyCheckExpired(
                         e.Lobby.Id,
-                        e.RemovedPlayers.Select(p => p.UserId).ToList(),
+                        e.RemovedPlayers,
                         e.RemainingPlayerCount,
                         lobbyQueue.PlayersPerLobby,
                         lobbyQueue.ReadyCheckTimeout
@@ -1147,8 +1177,11 @@ public class LobbyPoolManager : IHostedService
             );
         }
 
-        await SafeBroadcastAsync(
-            LobbyMessages.GameFinished(lobbyId, username ?? session.AccountId)
+        // Bot bookkeeping is for the logs; players get the result card and LobbyFinished.
+        logger.LogInformation(
+            "Game finished for lobby {LobbyId}; account {Account} released",
+            lobbyId,
+            username ?? session.AccountId
         );
 
         try
@@ -1322,9 +1355,19 @@ public class LobbyPoolManager : IHostedService
             );
         }
 
-        if (result?.Match is { } match)
+        if (result is { Outcome: ReportMatchOutcome.AlreadySettled })
         {
-            await SafeBroadcastAsync(LobbyMessages.MatchResult(match, args.MatchId));
+            // Player reports or an admin settled it first, and that was announced.
+            logger.LogInformation(
+                "HandleMatchCompletedAsync: lobby {LobbyId} was already settled; not announcing the GC result again",
+                lobbyId
+            );
+        }
+        else if (result?.Match is { } match)
+        {
+            await SafeBroadcastAsync(
+                LobbyMessages.MatchResult(match, args.MatchId, result.RatingChange)
+            );
         }
         else
         {

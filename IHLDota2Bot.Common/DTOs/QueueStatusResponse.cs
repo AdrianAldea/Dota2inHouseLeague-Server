@@ -16,6 +16,12 @@ public record QueueStatusResponse
     /// </summary>
     public DateTime? ReadyCheckDeadline { get; init; }
 
+    /// <summary>
+    /// Earlier lobbies that filled and readied and are now starting (waiting for a
+    /// bot, players joining the Dota lobby) or playing their match.
+    /// </summary>
+    public int LobbiesInProgress { get; init; }
+
     public required IReadOnlyList<QueuePlayerSummary> Players { get; init; }
 }
 

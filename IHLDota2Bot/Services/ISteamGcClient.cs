@@ -32,4 +32,12 @@ public interface ISteamGcClient
 
     Task CreateLobbyAsync(CreateLobbyRequest req);
     void InvitePlayersToLobby(IList<ulong> steamIds);
+
+    /// <summary>
+    /// Steam ids of the hosted lobby's expected players who weren't sitting on a team
+    /// slot in the latest lobby snapshot. Empty once the game launched, when no lobby
+    /// is hosted, or before the first snapshot. Lets a lobby that never starts say
+    /// who held it up.
+    /// </summary>
+    IReadOnlyCollection<ulong> PlayersNotSeated { get; }
 }

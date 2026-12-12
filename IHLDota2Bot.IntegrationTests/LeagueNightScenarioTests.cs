@@ -193,7 +193,7 @@ public class LeagueNightScenarioTests
         await league.QueueAndReadyAllAtOnceAsync(secondTen);
 
         await League.Eventually(
-            () => league.Channel.Any(m => m.Contains("could not be created on Steam")),
+            () => league.Channel.Any(m => m.Contains("Steam could not create the Dota lobby")),
             "the refused create was announced"
         );
         await League.Eventually(() => bot1.Created.Count == 1, "the retry created the lobby");
@@ -219,7 +219,7 @@ public class LeagueNightScenarioTests
 
         await league.QueueAndReadyAllAtOnceAsync(players);
         await League.Eventually(
-            () => league.Channel.Any(m => m.Contains("could not get a working Steam bot")),
+            () => league.Channel.Any(m => m.Contains("No league bot became free")),
             "the lobby was disbanded"
         );
         Assert.Empty(bot.Created);
@@ -348,12 +348,14 @@ public class LeagueNightScenarioTests
 
         await league.QueueAndReadyAllAtOnceAsync(players);
         await League.Eventually(
-            () => league.Channel.Any(m => m.Contains("is ready! Steam lobby")),
+            () => league.Channel.Any(m => m.Contains("is ready! Accept the Steam invite")),
             "the lobby was announced"
         );
 
         var match = await league.CurrentMatchAsync(players[0]);
-        var lines = league.Channel.Single(m => m.Contains("is ready! Steam lobby")).Split('\n');
+        var lines = league
+            .Channel.Single(m => m.Contains("is ready! Accept the Steam invite"))
+            .Split('\n');
         IEnumerable<string> Listed(string label) =>
             lines.Single(l => l.StartsWith(label))[label.Length..].Split(", ").Order();
         IEnumerable<string> OnTeam(MatchTeam team) =>

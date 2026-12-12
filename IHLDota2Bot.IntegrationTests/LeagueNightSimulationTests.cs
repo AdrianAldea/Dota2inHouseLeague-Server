@@ -264,7 +264,10 @@ public class LeagueNightSimulationTests : IAsyncLifetime
             "the AFK player was dropped by the ready check"
         );
         Assert.Equal(9, (await discord.GetQueueStatusAsync())!.CurrentLobbyPlayerCount);
-        Assert.Contains(factory.Channel, m => m.Contains($"<@{afk}>"));
+        // A desktop player has no Discord account: they are named, not pinged with a
+        // broken <@SteamID64> mention.
+        Assert.Contains(factory.Channel, m => m.Contains("**desktop102**"));
+        Assert.DoesNotContain(factory.Channel, m => m.Contains($"<@{afk}>"));
 
         // A substitute takes the seat and readies; the lobby launches on the bot.
         var sub = desktopIds[2];
@@ -298,7 +301,7 @@ public class LeagueNightSimulationTests : IAsyncLifetime
         // Everyone takes a slot, the game runs, Radiant wins.
         bot.SeatEveryone(lobby1.AppLobbyId!);
         await Eventually(
-            () => factory.Channel.Any(m => m.Contains("GAME STARTED")),
+            () => factory.Channel.Any(m => m.Contains("has started. Good luck")),
             "game start announced"
         );
         bot.EndGame(lobby1.AppLobbyId!, MatchTeam.Radiant);
@@ -417,7 +420,7 @@ public class LeagueNightSimulationTests : IAsyncLifetime
         foreach (var id in ids.Skip(10))
             await ReadyAsync(id);
         await Eventually(
-            () => factory.Channel.Any(m => m.Contains("No free Steam bot")),
+            () => factory.Channel.Any(m => m.Contains("every league bot is busy")),
             "the second lobby was told it is waiting for a bot"
         );
         Assert.Single(bot.Created);

@@ -43,22 +43,72 @@ public class SteamClient : ISteamClient
     public async Task<RegisteredPlayer?> RegisterPlayerAsync(
         RegisterPlayerRequest request,
         CancellationToken cancellationToken = default
+    ) => (await TryRegisterPlayerAsync(request, cancellationToken)).Player;
+
+    public async Task<RegistrationAttempt> TryRegisterPlayerAsync(
+        RegisterPlayerRequest request,
+        CancellationToken cancellationToken = default
     )
     {
         try
         {
-            var response = await httpClient.PostAsJsonAsync(
+            using var response = await httpClient.PostAsJsonAsync(
                 GameManagerApiRoutes.Register,
                 request,
                 JsonSerializerOptions.Web,
                 cancellationToken
             );
+
+            // 400 (not a personal Steam account) and 409 (Steam ID already taken) carry
+            // a reason the player can act on.
+            if (
+                response.StatusCode
+                is System.Net.HttpStatusCode.BadRequest
+                    or System.Net.HttpStatusCode.Conflict
+            )
+            {
+                var error = await ReadErrorAsync(response, cancellationToken);
+                logger.LogInformation(
+                    "Game Manager refused registration of user {UserId}: {Error}",
+                    request.UserId,
+                    error
+                );
+                return new RegistrationAttempt(null, error);
+            }
+
             response.EnsureSuccessStatusCode();
-            return await response.Content.ReadFromJsonAsync<RegisteredPlayer>(cancellationToken);
+            var player = await response.Content.ReadFromJsonAsync<RegisteredPlayer>(
+                cancellationToken
+            );
+            return new RegistrationAttempt(player, null);
         }
         catch (Exception ex)
         {
-            return LogFailure<RegisteredPlayer>(ex, $"register player {request.UserId}");
+            LogFailure<RegisteredPlayer>(ex, $"register player {request.UserId}");
+            return new RegistrationAttempt(null, null);
+        }
+    }
+
+    /// <summary>Reads the <c>{ "error": "…" }</c> body the Game Manager sends with a refusal.</summary>
+    private static async Task<string?> ReadErrorAsync(
+        HttpResponseMessage response,
+        CancellationToken cancellationToken
+    )
+    {
+        try
+        {
+            using var json = JsonDocument.Parse(
+                await response.Content.ReadAsStringAsync(cancellationToken)
+            );
+            return
+                json.RootElement.TryGetProperty("error", out var error)
+                && error.ValueKind == JsonValueKind.String
+                ? error.GetString()
+                : null;
+        }
+        catch (JsonException)
+        {
+            return null;
         }
     }
 
