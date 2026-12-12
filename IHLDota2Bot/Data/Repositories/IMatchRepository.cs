@@ -33,12 +33,33 @@ public interface IMatchRepository
     );
 
     /// <summary>
-    /// Mark a match completed, set the winner, and apply rating/wins/losses to participants.
-    /// Returns null if the match isn't found, or the (possibly already-completed) match summary otherwise.
+    /// Records <paramref name="reporterUserId"/>'s vote for the winner of their current
+    /// InProgress match. The match settles (Completed, rating/W-L applied) only when the
+    /// votes agree per <see cref="MatchResultConsensus"/> — one player can no longer
+    /// decide a result alone. Outcomes: <see cref="ReportMatchOutcome.NotFound"/> (no
+    /// active match), <see cref="ReportMatchOutcome.VoteRecorded"/> /
+    /// <see cref="ReportMatchOutcome.Disputed"/> (stored, not settled),
+    /// <see cref="ReportMatchOutcome.VoteUnchanged"/> (same vote again; Success=false so
+    /// the reporter is told), <see cref="ReportMatchOutcome.Settled"/>, or
+    /// <see cref="ReportMatchOutcome.AlreadySettled"/> (lost a race to another settlement).
     /// </summary>
     Task<ReportMatchResult> ReportMatchAsync(
         ulong reporterUserId,
         MatchTeam winningTeam,
+        CancellationToken cancellationToken = default
+    );
+
+    /// <summary>
+    /// Authoritative settle by a trusted caller (an admin): Completes
+    /// <paramref name="matchId"/> for <paramref name="winningTeam"/> and applies rating,
+    /// or Cancels it with no rating change when <paramref name="winningTeam"/> is null.
+    /// Bypasses player votes. Fails (Success=false) with
+    /// <see cref="ReportMatchOutcome.NotFound"/> or
+    /// <see cref="ReportMatchOutcome.AlreadySettled"/>; never applies rating twice.
+    /// </summary>
+    Task<ReportMatchResult> SettleMatchAsync(
+        Guid matchId,
+        MatchTeam? winningTeam,
         CancellationToken cancellationToken = default
     );
 
@@ -48,8 +69,9 @@ public interface IMatchRepository
     /// <paramref name="winningTeam"/> has a value the match is Completed and
     /// rating/W-L is applied; when it's null (the GC didn't score the game —
     /// abandon, crash, never started) the match is Cancelled with no rating
-    /// change. Idempotent: a no-op returning the existing summary if the match
-    /// is already settled or no InProgress match exists for the lobby.
+    /// change. Idempotent: a no-op returning the existing summary
+    /// (<see cref="ReportMatchOutcome.AlreadySettled"/>, Success=true) if the match is
+    /// already settled — including by a settlement that races this one.
     /// </summary>
     Task<ReportMatchResult> CompleteMatchByLobbyAsync(
         string lobbyId,
@@ -76,9 +98,32 @@ public interface IMatchRepository
     Task<bool> CancelMatchAsync(Guid matchId, CancellationToken cancellationToken = default);
 }
 
+/// <summary>What a report/settle call did.</summary>
+public enum ReportMatchOutcome
+{
+    /// <summary>No matching (active) match.</summary>
+    NotFound,
+
+    /// <summary>The player's vote was stored; the result still needs confirmation.</summary>
+    VoteRecorded,
+
+    /// <summary>The player had already reported this winner; nothing changed.</summary>
+    VoteUnchanged,
+
+    /// <summary>The vote was stored, but reports now conflict; nothing settles until they agree or an admin steps in.</summary>
+    Disputed,
+
+    /// <summary>This call settled the match (rating applied, or cancelled).</summary>
+    Settled,
+
+    /// <summary>The match was already Completed/Cancelled; nothing was applied.</summary>
+    AlreadySettled,
+}
+
 public record ReportMatchResult
 {
     public required bool Success { get; init; }
     public required string Message { get; init; }
+    public ReportMatchOutcome Outcome { get; init; }
     public MatchSummary? Match { get; init; }
 }

@@ -39,7 +39,12 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
             entity.ToTable("Matches");
             entity.HasKey(m => m.Id);
             entity.Property(m => m.LobbyId).HasMaxLength(64);
-            entity.Property(m => m.Status).HasConversion<int>();
+            // Status doubles as the optimistic-concurrency token: every settle path
+            // (GC result, agreed player reports, admin settle, cancel) flips it away
+            // from InProgress, so the UPDATE carries "WHERE Status = InProgress" and
+            // only the first of two racing settlements can apply ELO; the loser gets
+            // a DbUpdateConcurrencyException and its whole SaveChanges rolls back.
+            entity.Property(m => m.Status).HasConversion<int>().IsConcurrencyToken();
             entity.Property(m => m.WinningTeam).HasConversion<int?>();
             entity.HasIndex(m => m.Status);
             entity.HasIndex(m => m.CompletedAt);
@@ -53,6 +58,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
             entity.Property(mp => mp.UserId).HasColumnType("decimal(20,0)").ValueGeneratedNever();
 
             entity.Property(mp => mp.Team).HasConversion<int>();
+            entity.Property(mp => mp.ReportedWinner).HasConversion<int?>();
 
             entity
                 .HasOne(mp => mp.Match)

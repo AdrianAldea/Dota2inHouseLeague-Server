@@ -51,10 +51,15 @@ public class DatabaseInitializerTests : IDisposable
     [Fact]
     public async Task LegacyEnsureCreatedDatabase_IsBaselined_WithoutError()
     {
-        // Simulate the old world: schema created by EnsureCreated, no migration history.
+        // Simulate the old world: the schema EnsureCreated produced back then (which is
+        // exactly what the initial migration creates), with no migration history. Using
+        // EnsureCreated on today's model would also create columns that later
+        // migrations add, which no real legacy database has.
         await using (var seed = CreateFactory().CreateDbContext())
         {
-            await seed.Database.EnsureCreatedAsync();
+            var migrations = seed.GetService<IMigrationsAssembly>().Migrations.Keys;
+            await seed.GetService<IMigrator>().MigrateAsync(migrations.First());
+            await seed.Database.ExecuteSqlRawAsync("DROP TABLE \"__EFMigrationsHistory\";");
         }
 
         var factory = CreateFactory();
@@ -64,13 +69,16 @@ public class DatabaseInitializerTests : IDisposable
         }
 
         // Should adopt the existing schema into migration control rather than
-        // trying to recreate the already-present tables (which would throw).
+        // trying to recreate the already-present tables (which would throw), then
+        // apply every later migration normally.
         await RunInitializerAsync(factory);
 
         await using var after = factory.CreateDbContext();
         var applied = await after.Database.GetAppliedMigrationsAsync();
-        var expected = after.GetService<IMigrationsAssembly>().Migrations.Keys.First();
-        Assert.Contains(expected, applied);
+        var all = after.GetService<IMigrationsAssembly>().Migrations.Keys;
+        Assert.Equal(all, applied);
+        // The post-baseline migrations really ran: their columns are queryable.
+        Assert.Equal(0, await after.MatchPlayers.CountAsync(mp => mp.ReportedWinner != null));
     }
 
     [Fact]

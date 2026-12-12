@@ -127,7 +127,7 @@ Every slash command maps 1:1 to a text command and runs the *same handler*.
 | `/match` | — | `!match` | Your current in-progress match |
 | `/matches` | `count`, `player` (both optional) | `!matches [@user] [N]` | Recent completed matches |
 | `/score` | `matchid` (required) | `!score <matchId>` | Show a finished match by ID |
-| `/report` | `winner` (required: `radiant` or `dire`) | `!report radiant\|dire` | Report your match's winner |
+| `/report` | `winner` (required: `radiant` or `dire`) | `!report radiant\|dire` | Vote for your match's winner (settles once both teams agree) |
 | `/challenge` | `player` (required) | `!challenge @user` | 1v1 duel invite |
 | `/accept_match` | — | `!accept_match` | Accept your pending challenge |
 | `/decline_match` | — | `!decline_match` | Decline your pending challenge |
@@ -146,6 +146,7 @@ Every slash command maps 1:1 to a text command and runs the *same handler*.
 | `/reset_queue` | — | `!reset_queue` |
 | `/add_account` | `username`, `password` (both required) | `!add_account <user> <pass>` |
 | `/pool_status` | — | `!pool_status` |
+| `/settle` | `matchid` (required), `result` (required: `radiant`, `dire` or `cancel`) | `!settle <matchId> radiant\|dire\|cancel` |
 
 > **Nice side effect for `/add_account`:** slash-command arguments are only
 > visible to the person typing them, so the Steam password never appears as a

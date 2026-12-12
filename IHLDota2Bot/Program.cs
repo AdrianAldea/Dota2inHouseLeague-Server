@@ -49,6 +49,18 @@ if (string.IsNullOrEmpty(playerJwtOpts.SigningKey))
     );
 }
 
+// Warn when the Steam login origin isn't pinned: realm/return_to then come from the
+// request's Host header, which only the edge proxy keeps honest.
+var steamAuthOpts = app.Services.GetRequiredService<IOptions<SteamAuthOptions>>().Value;
+if (string.IsNullOrWhiteSpace(steamAuthOpts.PublicBaseUrl))
+{
+    app.Logger.LogWarning(
+        "Steam login public origin is not configured (SteamAuth:PublicBaseUrl). "
+            + "The OpenID realm and return_to are taken from each request's Host header. "
+            + "Set SteamAuth__PublicBaseUrl (e.g. https://ihl.example.com) for any public deployment."
+    );
+}
+
 // Warn when the player-facing rate limit is off so production operators notice.
 var rateLimitOpts = app.Services.GetRequiredService<IOptions<PlayerRateLimitOptions>>().Value;
 if (rateLimitOpts.PermitLimit <= 0)

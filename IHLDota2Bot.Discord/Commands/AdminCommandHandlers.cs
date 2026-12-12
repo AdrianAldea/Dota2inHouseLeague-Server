@@ -119,6 +119,42 @@ public sealed class ResetQueueCommandHandler(ISteamClient steamClient) : IDiscor
     }
 }
 
+/// <summary>
+/// `!settle &lt;matchId&gt; radiant|dire|cancel` — settle a match regardless of player
+/// reports (the way out of a disputed `!report`). The server announces the result.
+/// </summary>
+public sealed class SettleMatchCommandHandler(ISteamClient steamClient) : IDiscordCommandHandler
+{
+    private static readonly string[] Results = ["radiant", "dire", "cancel"];
+
+    public DiscordAction Action => DiscordAction.SETTLE;
+    public bool RequiresAdmin => true;
+
+    public async Task HandleAsync(IDiscordCommandContext context)
+    {
+        if (
+            context.Parts.Length < 3
+            || !Guid.TryParse(context.Parts[1], out var matchId)
+            || !Results.Contains(context.Parts[2].ToLowerInvariant())
+        )
+        {
+            await context.ReplyAsync(CommandMessages.SettleUsage);
+            return;
+        }
+
+        var result = await steamClient.SettleMatchAsync(
+            matchId,
+            context.Parts[2].ToLowerInvariant()
+        );
+        await CommandReplies.ReplyIfFailedAsync(
+            context,
+            result?.Success,
+            result?.Message,
+            CommandMessages.SettleFailed
+        );
+    }
+}
+
 /// <summary>`!add_account <username> <password>` — add a Steam account to the pool.</summary>
 public sealed class AddAccountCommandHandler(
     ISteamClient steamClient,

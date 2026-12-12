@@ -78,6 +78,30 @@ public static class AdminEndpoints
                 EndpointHelpers.TryOk(log, "get active sessions", svc.GetActiveSessions)
         );
 
+        // Authoritative result: an admin settles a match regardless of player votes —
+        // the way out of a disputed !report, or a result the GC never delivered.
+        // result = radiant | dire | cancel (cancel = no rating change).
+        group.MapPost(
+            "/admin/match/{matchId:guid}/settle/{result}",
+            async Task<IResult> (
+                IDota2Service svc,
+                ILogger<Dota2Service> log,
+                [FromRoute] Guid matchId,
+                [FromRoute] string result,
+                CancellationToken ct
+            ) =>
+            {
+                if (!EndpointHelpers.TryParseMatchResult(result, out var winner))
+                    return Results.BadRequest("Result must be 'radiant', 'dire' or 'cancel'.");
+
+                return await EndpointHelpers.TryOkAsync(
+                    log,
+                    "settle match",
+                    () => svc.SettleMatchAsync(matchId, winner, ct)
+                );
+            }
+        );
+
         // Manual overrides — useful if a match was reported through some other
         // channel and the bot didn't auto-close the loop.
         group.MapPost(

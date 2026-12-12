@@ -33,4 +33,5 @@ public enum DiscordAction
     RANK,
     VERSION,
     SCORE,
+    SETTLE,
 }

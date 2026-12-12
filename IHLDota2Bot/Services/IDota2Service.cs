@@ -68,9 +68,25 @@ public interface IDota2Service
         int top,
         CancellationToken cancellationToken = default
     );
+
+    /// <summary>
+    /// A player's vote for the winner of their current match. Settles only once the
+    /// votes agree (see <c>MatchResultConsensus</c>); votes and disputes are announced
+    /// in the Discord channel so the other team knows to confirm.
+    /// </summary>
     Task<QueueOperationResponse> ReportMatchAsync(
         ulong reporterUserId,
         MatchTeam winningTeam,
+        CancellationToken cancellationToken = default
+    );
+
+    /// <summary>
+    /// Admin override: settle <paramref name="matchId"/> for <paramref name="winningTeam"/>
+    /// (or cancel it when null) regardless of player votes.
+    /// </summary>
+    Task<QueueOperationResponse> SettleMatchAsync(
+        Guid matchId,
+        MatchTeam? winningTeam,
         CancellationToken cancellationToken = default
     );
 

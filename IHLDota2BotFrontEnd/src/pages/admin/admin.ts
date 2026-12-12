@@ -56,6 +56,8 @@ export class AdminPage {
   gameManagerMatchId = signal('');
   gameManagerReportUserId = signal('');
   gameManagerReportWinner = signal<'Radiant' | 'Dire'>('Radiant');
+  gameManagerSettleMatchId = signal('');
+  gameManagerSettleResult = signal<'radiant' | 'dire' | 'cancel'>('radiant');
 
   // Challenge
   gameManagerChallengeChallengerId = signal('');

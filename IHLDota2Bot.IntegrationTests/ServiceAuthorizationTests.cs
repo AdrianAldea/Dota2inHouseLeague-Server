@@ -61,6 +61,7 @@ public class ServiceAuthorizationTests : IAsyncLifetime
             "/api/gamemanager/challenge/1/2",
             "/api/gamemanager/challenge/accept/1",
             "/api/gamemanager/challenge/decline/1",
+            "/api/gamemanager/admin/match/00000000-0000-0000-0000-000000000001/settle/radiant",
             "/api/server/start"
         );
 

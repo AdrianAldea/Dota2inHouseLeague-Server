@@ -8,7 +8,8 @@ namespace IHLDota2Bot.IntegrationTests;
 
 /// <summary>
 /// The full match lifecycle over real HTTP, end to end through the whole stack:
-/// challenge → accept (creates a 1v1 InProgress match) → report → ELO + W/L applied.
+/// challenge → accept (creates a 1v1 InProgress match) → both players report the same
+/// winner → ELO + W/L applied.
 /// This exercises endpoints, Dota2Service, the player/challenge/match repositories,
 /// EloCalculator and EF together — no Steam/Discord required (challenge matches have
 /// no lobby, so the Steam pool is never touched).
@@ -60,9 +61,16 @@ public class MatchFlowApiTests : IntegrationTestBase
         );
         Assert.Equal(MatchStatus.InProgress, current!.Status);
 
-        // report Radiant (alice) as the winner
-        var report = await PostJson<QueueOperationResponse>(
+        // alice reports Radiant (herself) as the winner — a vote, not yet a result
+        var vote = await PostJson<QueueOperationResponse>(
             "/api/gamemanager/match/report/1/radiant"
+        );
+        Assert.True(vote.Success);
+        Assert.Contains("needs to confirm", vote.Message);
+
+        // bob confirms → both sides agree → settled
+        var report = await PostJson<QueueOperationResponse>(
+            "/api/gamemanager/match/report/2/radiant"
         );
         Assert.True(report.Success);
         Assert.Contains("Winner: Radiant", report.Message);

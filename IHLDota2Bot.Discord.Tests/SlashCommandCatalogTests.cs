@@ -56,6 +56,17 @@ public class SlashCommandCatalogTests
     }
 
     [Fact]
+    public void Settle_TakesMatchIdThenResultChoice_InTheOrderTheHandlerParses()
+    {
+        Assert.True(SlashCommandCatalog.TryGetByName("settle", out var settle));
+
+        Assert.Equal(DiscordAction.SETTLE, settle.Action);
+        Assert.Equal(["matchid", "result"], settle.Options.Select(o => o.Name));
+        Assert.All(settle.Options, o => Assert.True(o.Required));
+        Assert.Equal(["radiant", "dire", "cancel"], settle.Options[1].Choices);
+    }
+
+    [Fact]
     public void Definitions_RequiredOptionsPrecedeOptionalOnes()
     {
         foreach (var definition in SlashCommandCatalog.Definitions)
