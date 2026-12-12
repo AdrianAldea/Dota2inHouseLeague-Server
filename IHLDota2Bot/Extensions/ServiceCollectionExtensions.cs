@@ -52,7 +52,6 @@ public static class ServiceCollectionExtensions
                     + "e.g. https://ihl.example.com"
             )
             .ValidateOnStart();
-        services.TryAddSingleton(TimeProvider.System);
 
         // Player-JWT signing key, shared by the issuer and the JwtBearer validator. When
         // no key is configured we generate an ephemeral one (dev mode) — Program.cs warns.
