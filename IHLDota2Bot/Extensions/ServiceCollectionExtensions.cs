@@ -38,9 +38,19 @@ public static class ServiceCollectionExtensions
             configuration.GetSection(AdminApiKeyOptions.SectionName)
         );
         services.Configure<LeagueOptions>(configuration.GetSection(LeagueOptions.SectionName));
-        services.Configure<PlayerJwtOptions>(
-            configuration.GetSection(PlayerJwtOptions.SectionName)
-        );
+        // HS256 needs a key of at least 256 bits; a shorter one would only fail at the
+        // first Steam login (IDX10720 on every token). Refuse to start instead.
+        services
+            .AddOptions<PlayerJwtOptions>()
+            .Bind(configuration.GetSection(PlayerJwtOptions.SectionName))
+            .Validate(
+                o =>
+                    string.IsNullOrEmpty(o.SigningKey)
+                    || Encoding.UTF8.GetByteCount(o.SigningKey) >= PlayerJwtOptions.MinKeyBytes,
+                $"PlayerJwt:SigningKey must be at least {PlayerJwtOptions.MinKeyBytes} bytes "
+                    + "(generate one with: openssl rand -hex 32)"
+            )
+            .ValidateOnStart();
         services
             .AddOptions<SteamAuthOptions>()
             .Bind(configuration.GetSection(SteamAuthOptions.SectionName))

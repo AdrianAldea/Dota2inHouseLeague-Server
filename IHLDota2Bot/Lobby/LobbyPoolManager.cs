@@ -106,6 +106,16 @@ public class LobbyPoolManager : IHostedService
     {
         foreach (var account in steamOptions.PoolAccounts)
         {
+            // Mirrors SteamGcClientPool: an entry without credentials (e.g. an unset
+            // STEAM_BOT1_* in the Compose .env) has no Steam client, so listing it
+            // would show a phantom "Ready" account in /admin/pool_status.
+            if (
+                string.IsNullOrWhiteSpace(account.Username)
+                || string.IsNullOrWhiteSpace(account.Password)
+            )
+            {
+                continue;
+            }
             await accountPool.RegisterAccountAsync(account.Username, account.Password);
         }
 
@@ -452,6 +462,7 @@ public class LobbyPoolManager : IHostedService
             // apply, and the bookkeeping pool would leak this account forever. Roll
             // the in-memory reservation back so the retry gets a clean slate.
             bool matchPersisted = false;
+            List<(ulong UserId, MatchTeam Team)> teamAssignments = [];
             try
             {
                 // Balance teams by rating rather than randomly. Ratings live in the
@@ -465,7 +476,7 @@ public class LobbyPoolManager : IHostedService
                     )
                 ).ToDictionary(p => p.UserId, p => p.Rating);
 
-                var teamAssignments = TeamBalancer.Balance(
+                teamAssignments = TeamBalancer.Balance(
                     lobby
                         .Players.OrderBy(_ => Guid.NewGuid())
                         .Select(p =>
@@ -544,12 +555,27 @@ public class LobbyPoolManager : IHostedService
             var lobbyId = lobby.Id;
             EventHandler<LobbyLaunchedEventArgs>? handler = null;
             EventHandler<MatchCompletedEventArgs>? completedHandler = null;
+            var teamByUserId = teamAssignments.ToDictionary(t => t.UserId, t => t.Team);
             try
             {
                 var steamIds = lobby
                     .Players.Select(p => ulong.TryParse(p.SteamId, out var id) ? id : 0UL)
                     .Where(id => id > 0)
                     .ToList();
+
+                // The bot holds the launch until everyone sits on the side the match
+                // recorded for them, so the GC's Radiant/Dire result lands on the
+                // right players.
+                var expectedTeams = new Dictionary<ulong, MatchTeam>();
+                foreach (var player in lobby.Players)
+                {
+                    if (
+                        ulong.TryParse(player.SteamId, out var steamId)
+                        && steamId > 0
+                        && teamByUserId.TryGetValue(player.UserId, out var team)
+                    )
+                        expectedTeams[steamId] = team;
+                }
 
                 if (steamIds.Count == 0)
                 {
@@ -620,6 +646,7 @@ public class LobbyPoolManager : IHostedService
                         LobbyName = lobbyName,
                         LobbyPassword = lobbyPassword,
                         ExpectedSteamIds = steamIds,
+                        ExpectedTeams = expectedTeams,
                         AppLobbyId = lobby.Id,
                     }
                 );
@@ -649,8 +676,22 @@ public class LobbyPoolManager : IHostedService
                 return false;
             }
 
+            string[] TeamNames(MatchTeam team) =>
+                [
+                    .. lobby
+                        .Players.Where(p => teamByUserId.GetValueOrDefault(p.UserId) == team)
+                        .Select(p => p.Username),
+                ];
+
             await SafeBroadcastAsync(
-                LobbyMessages.LobbyReady(lobby.Id, lobbyName, lobbyPassword, account.Username)
+                LobbyMessages.LobbyReady(
+                    lobby.Id,
+                    lobbyName,
+                    lobbyPassword,
+                    account.Username,
+                    TeamNames(MatchTeam.Radiant),
+                    TeamNames(MatchTeam.Dire)
+                )
             );
 
             try
@@ -875,7 +916,7 @@ public class LobbyPoolManager : IHostedService
                 SafeBroadcastAsync(
                     LobbyMessages.PlayerJoined(
                         e.Player.Username,
-                        e.Lobby.Players.Count,
+                        e.PlayerCount,
                         lobbyQueue.PlayersPerLobby
                     )
                 )
@@ -888,7 +929,7 @@ public class LobbyPoolManager : IHostedService
                 SafeBroadcastAsync(
                     LobbyMessages.PlayerLeft(
                         e.Player.Username,
-                        e.Lobby.Players.Count,
+                        e.PlayerCount,
                         lobbyQueue.PlayersPerLobby
                     )
                 )

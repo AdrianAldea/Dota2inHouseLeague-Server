@@ -37,4 +37,22 @@ public class LobbyMessagesTests
         Assert.Contains("Removed: <@11> <@22>", text);
         Assert.Contains("8/10", text);
     }
+
+    [Fact]
+    public void LobbyReady_ListsBothTeamsAndAsksPlayersToSitOnTheirSide()
+    {
+        var text = LobbyMessages.LobbyReady(
+            "L1",
+            "IHL-abc",
+            "secret",
+            "bot1",
+            ["ana", "bo"],
+            ["cy", "di"]
+        );
+
+        Assert.Contains("Steam lobby `IHL-abc` (password `secret`)", text);
+        Assert.Contains("**Radiant:** ana, bo", text);
+        Assert.Contains("**Dire:** cy, di", text);
+        Assert.Contains("Sit on your own team's side", text);
+    }
 }

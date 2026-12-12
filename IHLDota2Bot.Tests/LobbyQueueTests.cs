@@ -569,4 +569,41 @@ public class LobbyQueueTests
         Assert.False(finishedRaised); // caller announces the reason
         Assert.False(queue.DisbandLobby(stuck.Id)); // idempotent
     }
+
+    [Fact]
+    public async Task JoinAndLeaveEvents_CarryTheSeatCountFromTheMomentOfTheChange()
+    {
+        // Handlers run after the queue lock is released, so a handler that reads
+        // Lobby.Players.Count can see later joins (the "(2/10) (2/10)" Discord posts).
+        var queue = new LobbyQueue(
+            Mock.Of<ILogger<LobbyQueue>>(),
+            Options.Create(new LeagueOptions { PlayersPerLobby = 10 }),
+            TimeProvider.System
+        );
+        var firstHandlerEntered = new ManualResetEventSlim();
+        var releaseFirstHandler = new ManualResetEventSlim();
+        var joinCounts = new System.Collections.Concurrent.ConcurrentDictionary<ulong, int>();
+        var leaveCounts = new List<int>();
+        queue.PlayerJoined += (_, e) =>
+        {
+            if (e.Player.UserId == 1)
+            {
+                firstHandlerEntered.Set();
+                releaseFirstHandler.Wait(TimeSpan.FromSeconds(10));
+            }
+            joinCounts[e.Player.UserId] = e.PlayerCount;
+        };
+        queue.PlayerLeft += (_, e) => leaveCounts.Add(e.PlayerCount);
+
+        var firstJoin = Task.Run(() => queue.JoinQueueAsync(1, "user1", "steam-1"));
+        Assert.True(firstHandlerEntered.Wait(TimeSpan.FromSeconds(10)));
+        await queue.JoinQueueAsync(2, "user2", "steam-2"); // joins while user1's handler runs
+        releaseFirstHandler.Set();
+        await firstJoin;
+        await queue.LeaveQueueAsync(2);
+
+        Assert.Equal(1, joinCounts[1]);
+        Assert.Equal(2, joinCounts[2]);
+        Assert.Equal([1], leaveCounts);
+    }
 }

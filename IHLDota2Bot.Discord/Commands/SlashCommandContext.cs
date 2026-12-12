@@ -1,4 +1,5 @@
 using Discord.WebSocket;
+using IHLDota2Bot.Discord.Helpers;
 
 namespace IHLDota2Bot.Discord.Commands;
 
@@ -46,7 +47,7 @@ public sealed class SlashCommandContext : IDiscordCommandContext
     public async Task ReplyAsync(string message)
     {
         HasReplied = true;
-        await command.FollowupAsync(message);
+        await command.FollowupAsync(message, allowedMentions: MessageMentions.UsersOnly);
     }
 
     /// <summary>

@@ -113,9 +113,7 @@ public class Dota2Service : IDota2Service
                 owner.UserId,
                 owner.Username
             );
-            throw new InvalidOperationException(
-                $"SteamId {steamIdString} is already registered to another player."
-            );
+            throw new SteamIdTakenException(steamIdString);
         }
 
         var persisted = await playerRepository.UpsertAsync(
@@ -646,4 +644,14 @@ public class Dota2Service : IDota2Service
             ResultingMatchId = challenge.ResultingMatchId,
         };
     }
+}
+
+/// <summary>
+/// Registration tried to claim a Steam id that another league account already owns.
+/// Endpoints turn it into a 409 so the caller sees why instead of a server error.
+/// </summary>
+public sealed class SteamIdTakenException(string steamId)
+    : InvalidOperationException($"SteamId {steamId} is already registered to another player.")
+{
+    public string SteamId { get; } = steamId;
 }

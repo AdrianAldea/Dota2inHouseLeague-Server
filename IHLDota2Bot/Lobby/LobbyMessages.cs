@@ -36,13 +36,27 @@ internal static class LobbyMessages
     public static string LobbyCancelled(string lobbyId) =>
         $"Lobby {lobbyId} was cancelled before it started. Players released: use !join to queue again.";
 
+    /// <summary>
+    /// The Dota lobby is up. Lists the teams because the game only starts once
+    /// everyone sits on their assigned side (the bot moves anyone who doesn't).
+    /// </summary>
     public static string LobbyReady(
         string lobbyId,
         string lobbyName,
         string lobbyPassword,
-        string accountUsername
+        string accountUsername,
+        IReadOnlyCollection<string> radiant,
+        IReadOnlyCollection<string> dire
     ) =>
-        $"Lobby {lobbyId} is ready! Steam lobby `{lobbyName}` (password `{lobbyPassword}`). Assigned account: {accountUsername}";
+        string.Join(
+            "\n",
+            [
+                $"Lobby {lobbyId} is ready! Steam lobby `{lobbyName}` (password `{lobbyPassword}`). Assigned account: {accountUsername}",
+                $"**Radiant:** {string.Join(", ", radiant)}",
+                $"**Dire:** {string.Join(", ", dire)}",
+                "Sit on your own team's side; the game starts as soon as everyone is in place.",
+            ]
+        );
 
     public static string LobbyCreated(string lobbyId, int playerCount) =>
         $"New lobby created: {lobbyId} ({playerCount} players)";

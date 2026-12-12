@@ -1,4 +1,5 @@
 using Discord.WebSocket;
+using IHLDota2Bot.Discord.Helpers;
 
 namespace IHLDota2Bot.Discord.Commands;
 
@@ -22,7 +23,8 @@ public sealed class DiscordCommandContext : IDiscordCommandContext
 
     public ulong? ResolveTargetUserId() => FirstMentionedUserId ?? AuthorId;
 
-    public Task ReplyAsync(string message) => Message.Channel.SendMessageAsync(message);
+    public Task ReplyAsync(string message) =>
+        Message.Channel.SendMessageAsync(message, allowedMentions: MessageMentions.UsersOnly);
 
     public Task DeleteSourceMessageAsync() => Message.DeleteAsync();
 }

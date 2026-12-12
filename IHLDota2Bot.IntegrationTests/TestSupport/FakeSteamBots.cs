@@ -40,8 +40,14 @@ public sealed class FakeSteamGcClient(string username) : ISteamGcClient
 
     public string Username => username;
     public bool IsRunning => true;
-    public bool IsLoggedOn => true;
+    public bool IsLoggedOn => LoggedOn;
     public Task GcReady => Task.CompletedTask;
+
+    /// <summary>Set false to simulate the bot dropping off Steam.</summary>
+    public bool LoggedOn { get; set; } = true;
+
+    /// <summary>How many upcoming lobby creates the Game Coordinator refuses.</summary>
+    public int FailNextCreates { get; set; }
 
     /// <summary>The Dota lobby the bot sits in right now, if any.</summary>
     public CreateLobbyRequest? HostedLobby { get; private set; }
@@ -89,6 +95,11 @@ public sealed class FakeSteamGcClient(string username) : ISteamGcClient
     {
         lock (gate)
         {
+            if (FailNextCreates > 0)
+            {
+                FailNextCreates--;
+                throw new InvalidOperationException("The Game Coordinator refused the lobby.");
+            }
             if (HostedLobby is not null)
                 CreatedWhileInAnotherLobby++;
             HostedLobby = req;

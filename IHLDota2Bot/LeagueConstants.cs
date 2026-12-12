@@ -30,9 +30,17 @@ public static class LeagueConstants
     /// <summary>How long a pending challenge stays valid before expiring.</summary>
     public static readonly TimeSpan ChallengeTtl = TimeSpan.FromMinutes(15);
 
-    /// <summary>Upper bound on `!leaderboard N`.</summary>
+    /// <summary>
+    /// Most leaderboard rows one request returns. The leaderboard is a public read,
+    /// so the server enforces it whatever the caller asks for (Discord's
+    /// <c>!leaderboard</c> also stops at 50; the desktop client asks for 25).
+    /// </summary>
     public const int MaxLeaderboardTop = 50;
 
-    /// <summary>Upper bound on `!matches N`.</summary>
-    public const int MaxRecentMatches = 20;
+    /// <summary>
+    /// Most matches one recent-matches request returns. Public read, enforced by the
+    /// server: each match costs a database round trip. The desktop history asks for
+    /// 25; Discord's <c>!matches</c> stops at 20.
+    /// </summary>
+    public const int MaxRecentMatches = 50;
 }

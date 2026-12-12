@@ -99,7 +99,14 @@ public sealed class SteamGcClient : ISteamGcClient
     private volatile bool isRunning;
     private volatile bool isLoggedOn;
 
-    private readonly record struct ActiveRoster(string? AppLobbyId, HashSet<ulong> Expected);
+    // Unseated: members already moved off a wrong/foreign team slot, so a burst of
+    // snapshots showing the same seat doesn't send the same kick over and over.
+    private readonly record struct ActiveRoster(
+        string? AppLobbyId,
+        HashSet<ulong> Expected,
+        IReadOnlyDictionary<ulong, MatchTeam> Teams,
+        HashSet<ulong> Unseated
+    );
 
     public event EventHandler<LobbyLaunchedEventArgs>? LobbyLaunched;
     public event EventHandler<MatchCompletedEventArgs>? MatchCompleted;
@@ -306,7 +313,7 @@ public sealed class SteamGcClient : ISteamGcClient
         // new lobby can arrive while we're still awaiting Discord I/O below.
         activeRoster =
             req.ExpectedSteamIds.Count > 0
-                ? new ActiveRoster(req.AppLobbyId, [.. req.ExpectedSteamIds])
+                ? new ActiveRoster(req.AppLobbyId, [.. req.ExpectedSteamIds], req.ExpectedTeams, [])
                 : null;
         hostedAppLobbyId = req.AppLobbyId;
         matchResultReported = false;
@@ -724,21 +731,39 @@ public sealed class SteamGcClient : ISteamGcClient
             );
         }
 
-        var seated = lobby.all_members.Where(IsOnTeamSlot).Select(m => m.id).ToHashSet();
-
-        var missingCount =
-            roster.Value.Expected.Count - roster.Value.Expected.Intersect(seated).Count();
-
-        logger.LogInformation(
-            "[{Username}] Lobby update: LobbyId={LobbyId} Seated={Seated}/{Expected} Missing={Missing}",
-            username,
-            lobby.lobby_id,
-            seated.Count,
-            roster.Value.Expected.Count,
-            missingCount
+        var check = LobbySeating.Check(
+            roster.Value.Expected,
+            roster.Value.Teams,
+            lobby.all_members.Select(m => new LobbySeat(m.id, SeatOf(m.team))),
+            steamClient.SteamID?.ConvertToUInt64() ?? 0
         );
 
-        if (missingCount > 0)
+        logger.LogInformation(
+            "[{Username}] Lobby update: LobbyId={LobbyId} Missing={Missing} WrongTeam={WrongTeam} Intruders={Intruders} (expected {Expected})",
+            username,
+            lobby.lobby_id,
+            check.Missing.Count,
+            check.OnWrongTeam.Count,
+            check.Intruders.Count,
+            roster.Value.Expected.Count
+        );
+
+        // The match recorded who plays Radiant and who plays Dire; the GC's result
+        // only means something if those are the teams on the field. Move anyone on
+        // the wrong side (or not in this match at all) off their slot, once per
+        // offending seat, so they can sit where they belong.
+        var unseated = roster.Value.Unseated;
+        unseated.IntersectWith(check.ToUnseat);
+        foreach (var steamId in check.ToUnseat)
+        {
+            if (unseated.Add(steamId))
+                UnseatMember(
+                    steamId,
+                    check.Intruders.Contains(steamId) ? "not in this match" : "wrong team"
+                );
+        }
+
+        if (!check.ReadyToLaunch)
             return;
 
         logger.LogInformation(
@@ -809,6 +834,34 @@ public sealed class SteamGcClient : ISteamGcClient
                 Outcome = outcome,
             }
         );
+    }
+
+    private static MatchTeam? SeatOf(DOTA_GC_TEAM team) =>
+        team switch
+        {
+            DOTA_GC_TEAM.DOTA_GC_TEAM_GOOD_GUYS => MatchTeam.Radiant,
+            DOTA_GC_TEAM.DOTA_GC_TEAM_BAD_GUYS => MatchTeam.Dire,
+            _ => null,
+        };
+
+    /// <summary>
+    /// Moves a member off their team slot into the unassigned pool (the host may do
+    /// this to anyone). Used for players on the wrong team and for non-roster members
+    /// holding a slot.
+    /// </summary>
+    private void UnseatMember(ulong steamId, string reason)
+    {
+        logger.LogInformation(
+            "[{Username}] Moving {SteamId} off their team slot ({Reason})",
+            username,
+            steamId,
+            reason
+        );
+        var kick = new ClientGCMsgProtobuf<CMsgPracticeLobbyKickFromTeam>(
+            (uint)EDOTAGCMsg.k_EMsgGCPracticeLobbyKickFromTeam
+        );
+        kick.Body.account_id = new SteamID(steamId).AccountID;
+        steamGameCoordinator.Send(kick, DotaAppId);
     }
 
     private static bool IsOnTeamSlot(CSODOTALobbyMember member) =>

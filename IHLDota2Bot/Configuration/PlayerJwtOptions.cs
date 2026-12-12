@@ -12,6 +12,9 @@ public class PlayerJwtOptions
 {
     public const string SectionName = "PlayerJwt";
 
+    /// <summary>HS256 needs at least a 256-bit key; startup refuses anything shorter.</summary>
+    public const int MinKeyBytes = 32;
+
     public string Issuer { get; set; } = "ihl-dota";
     public string Audience { get; set; } = "ihl-dota-desktop";
 
