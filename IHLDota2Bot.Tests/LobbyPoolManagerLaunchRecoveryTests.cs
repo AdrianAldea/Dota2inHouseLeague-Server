@@ -362,7 +362,9 @@ public class LobbyPoolManagerLaunchRecoveryTests
         await h.Manager.SweepAsync();
 
         Assert.False(h.HasSession(lobby));
-        h.Bot.Verify(c => c.LeaveActiveLobbyAsync(), Times.Once);
+        // Destroy leaves first, then the shared finish path asks again (a no-op on
+        // the real client once it has left).
+        h.Bot.Verify(c => c.LeaveActiveLobbyAsync(), Times.AtLeastOnce);
         Assert.Equal(1, h.MatchesCancelled(lobby));
         Assert.Equal(1, h.Accounts.GetAvailableAccountCount());
         h.Bot.VerifyRemove(
@@ -457,5 +459,78 @@ public class LobbyPoolManagerLaunchRecoveryTests
         Assert.NotNull(locked);
         Assert.Equal([1UL, 3UL], locked!.Players.Select(p => p.UserId).Order());
         await Eventually(() => h.HasSession(locked.Id), "refilled lobby launched");
+    }
+
+    // ── The bot leaves a finished game's Dota lobby before its next game ─────
+
+    /// <summary>Position of the n-th call to <paramref name="method"/> on the bot, or -1.</summary>
+    private static int IndexOfCall(Mock<ISteamGcClient> bot, string method, int occurrence = 0)
+    {
+        var calls = bot
+            .Invocations.Select((inv, i) => (inv.Method.Name, i))
+            .Where(x => x.Name == method)
+            .Select(x => x.i)
+            .ToList();
+        return occurrence < calls.Count ? calls[occurrence] : -1;
+    }
+
+    [Fact]
+    public async Task GcScoredMatch_BotLeavesTheLobbyBeforeItIsReleased()
+    {
+        var h = new Harness();
+        await h.AddBotAccountAsync();
+        var match = await h.ReadyLobbyAsync(1);
+        await Eventually(() => h.HasSession(match), "match launched");
+
+        h.Bot.Raise(
+            c => c.MatchCompleted += null,
+            new MatchCompletedEventArgs
+            {
+                Username = "bot1",
+                AppLobbyId = match,
+                WinningTeam = MatchTeam.Radiant,
+            }
+        );
+
+        await Eventually(() => !h.HasSession(match), "match finished");
+        await Eventually(() => h.Accounts.GetAvailableAccountCount() == 1, "bot released");
+        h.Bot.Verify(c => c.LeaveActiveLobbyAsync(), Times.Once);
+    }
+
+    [Fact]
+    public async Task ReportedOrSettledMatch_BotLeavesTheLobby()
+    {
+        var h = new Harness();
+        await h.AddBotAccountAsync();
+        var match = await h.ReadyLobbyAsync(1);
+        await Eventually(() => h.HasSession(match), "match launched");
+        await h.Manager.NotifyGameStartedAsync(match);
+
+        // What Dota2Service does after agreed !report votes or an admin !settle.
+        await h.Manager.NotifyGameFinishedAsync(match);
+
+        h.Bot.Verify(c => c.LeaveActiveLobbyAsync(), Times.Once);
+        Assert.Equal(1, h.Accounts.GetAvailableAccountCount());
+    }
+
+    [Fact]
+    public async Task NextLobbyOnTheSameBot_IsCreatedOnlyAfterTheBotLeftTheLastOne()
+    {
+        var h = new Harness();
+        await h.AddBotAccountAsync();
+        var first = await h.ReadyLobbyAsync(1);
+        await Eventually(() => h.HasSession(first), "first match launched");
+
+        // A second lobby readies while the only bot is busy: it waits.
+        var second = await h.ReadyLobbyAsync(3);
+        Assert.True(h.IsPending(second));
+
+        await h.Manager.NotifyGameFinishedAsync(first);
+        await Eventually(() => h.HasSession(second), "second match launched on the freed bot");
+
+        var leave = IndexOfCall(h.Bot, nameof(ISteamGcClient.LeaveActiveLobbyAsync));
+        var secondCreate = IndexOfCall(h.Bot, nameof(ISteamGcClient.CreateLobbyAsync), 1);
+        Assert.True(leave >= 0, "the bot never left the first lobby");
+        Assert.True(secondCreate > leave, "the second lobby was created before leaving the first");
     }
 }

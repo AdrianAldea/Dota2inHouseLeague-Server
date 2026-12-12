@@ -1075,6 +1075,13 @@ public class LobbyPoolManager : IHostedService
         // (they only self-detach when their own event fires).
         session.DetachGcHandlers?.Invoke();
 
+        // The match is over for the league, but the bot is still in the Dota lobby
+        // (POSTGAME, or still running when players reported early). Leave it while
+        // the account is still reserved: otherwise the bot's next game would be
+        // created while it still sits in this lobby. No-op if it already left
+        // (admin destroy, or the GC destroyed the lobby).
+        await LeaveBotLobbyAsync(session);
+
         // Each cleanup step is wrapped independently so a failure in step N
         // doesn't strand steps N+1..end. The previous form was sequential
         // awaits — a throw in ReleaseAccountAsync would leave the lobby
@@ -1130,6 +1137,25 @@ public class LobbyPoolManager : IHostedService
         catch (Exception ex)
         {
             logger.LogError(ex, "NotifyGameFinishedAsync: launching a waiting lobby failed");
+        }
+    }
+
+    private async Task LeaveBotLobbyAsync(LobbySession session)
+    {
+        try
+        {
+            var account = accountPool.GetAccountById(session.AccountId);
+            if (account != null && steamGcPool.GetByUsername(account.Username) is { } botClient)
+                await botClient.LeaveActiveLobbyAsync();
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(
+                ex,
+                "Failed to leave the Dota lobby for {LobbyId} (account {AccountId})",
+                session.LobbyId,
+                session.AccountId
+            );
         }
     }
 
